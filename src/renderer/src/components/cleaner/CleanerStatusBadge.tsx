@@ -1,4 +1,5 @@
 import type { CleanerState } from './useCleaner';
+import StatusBadge from '../StatusBadge';
 
 type CleanerStatus = CleanerState['status'];
 
@@ -13,11 +14,7 @@ const STATUS_TEXT: Record<CleanerStatus, string> = {
 };
 
 function CleanerStatusBadge({ status }: { status: CleanerStatus }): React.JSX.Element {
-  return (
-    <span role="status" aria-label={`Статус: ${STATUS_TEXT[status]}`} className="sd-status-badge">
-      {STATUS_TEXT[status]}
-    </span>
-  );
+  return <StatusBadge label={STATUS_TEXT[status]} />;
 }
 
 export default CleanerStatusBadge;

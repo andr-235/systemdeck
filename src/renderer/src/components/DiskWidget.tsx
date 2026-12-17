@@ -1,5 +1,6 @@
 import type { DiskVolumeMetrics } from '@shared/ipc';
 import WidgetCard from './WidgetCard';
+import WidgetList from './WidgetList';
 import MetricBar from './MetricBar';
 import { formatBytes } from '../format';
 
@@ -17,18 +18,11 @@ function DiskWidget({ disks, stale, error }: DiskWidgetProps): React.JSX.Element
       ) : disks.length === 0 ? (
         <span style={{ fontSize: 12 }}>Нет данных о дисковых томах</span>
       ) : (
-        <ul
-          style={{
-            margin: 0,
-            padding: 0,
-            listStyle: 'none',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          {disks.map((disk) => (
-            <li key={disk.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <WidgetList
+          items={disks}
+          getKey={(disk) => disk.id}
+          renderItem={(disk) => (
+            <>
               <div style={{ fontSize: 12 }}>
                 <strong>{disk.name ?? disk.id}</strong>
                 {disk.fileSystem ? ` (${disk.fileSystem})` : ''}
@@ -39,9 +33,9 @@ function DiskWidget({ disks, stale, error }: DiskWidgetProps): React.JSX.Element
                   : `занято ${formatBytes(disk.used)} из ${formatBytes(disk.total)} · свободно ${formatBytes(disk.free)}`}
               </div>
               <MetricBar percent={disk.percent} status />
-            </li>
-          ))}
-        </ul>
+            </>
+          )}
+        />
       )}
     </WidgetCard>
   );

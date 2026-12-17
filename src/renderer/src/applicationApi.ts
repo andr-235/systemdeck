@@ -22,25 +22,19 @@ import {
 } from '@shared/ipc/channels';
 import { IPC_ERROR_CODES } from '@shared/ipc/errors';
 import type {
-  CleanerCancelRequest,
-  CleanerDeleteRequest,
   CleanerDeleteResponse,
-  CleanerPreviewRequest,
   CleanerPreviewResponse,
   CleanupProgressEvent,
   CpuInfoResponse,
   GpuInfoResponse,
   IpcResult,
   LiveSnapshot,
-  LiveSubscribeRequest,
   LiveSubscribeResponse,
-  PingRequest,
   PingResponse,
   ProcessSnapshot,
   ReportRendererErrorRequest,
   ScanProgressEvent,
   ScanResult,
-  StorageScanStartRequest,
   SystemInfoResponse,
 } from '@shared/ipc';
 
@@ -115,30 +109,25 @@ function subscribePush<TPayload>(
   };
 }
 
-const cpu: CpuInfoApi = {
-  getInfo: (): Promise<IpcResult<CpuInfoResponse>> =>
-    invokeCommand<CpuInfoResponse>(IPC_CHANNELS.cpuInfo),
-};
+function createInfoApi<T>(channel: IpcChannel): { getInfo: () => Promise<IpcResult<T>> } {
+  return { getInfo: () => invokeCommand<T>(channel) };
+}
 
-const system: SystemInfoApi = {
-  getInfo: (): Promise<IpcResult<SystemInfoResponse>> =>
-    invokeCommand<SystemInfoResponse>(IPC_CHANNELS.systemInfo),
-};
+const cpu: CpuInfoApi = createInfoApi<CpuInfoResponse>(IPC_CHANNELS.cpuInfo);
+const system: SystemInfoApi = createInfoApi<SystemInfoResponse>(IPC_CHANNELS.systemInfo);
+const gpu: GpuInfoApi = createInfoApi<GpuInfoResponse>(IPC_CHANNELS.gpuInfo);
 
-const gpu: GpuInfoApi = {
-  getInfo: (): Promise<IpcResult<GpuInfoResponse>> =>
-    invokeCommand<GpuInfoResponse>(IPC_CHANNELS.gpuInfo),
-};
+function requestCommand<T>(channel: IpcChannel): (request: unknown) => Promise<IpcResult<T>> {
+  return (request) => invokeCommand<T>(channel, { request });
+}
 
 const live: LiveApi = {
-  subscribe: (request: LiveSubscribeRequest): Promise<IpcResult<LiveSubscribeResponse>> =>
-    invokeCommand<LiveSubscribeResponse>(IPC_CHANNELS.liveSubscribe, { request }),
+  subscribe: requestCommand<LiveSubscribeResponse>(IPC_CHANNELS.liveSubscribe),
   unsubscribe: (): Promise<IpcResult<void>> => invokeCommand<void>(IPC_CHANNELS.liveUnsubscribe),
 };
 
 const storage: StorageApi = {
-  startScan: (request: StorageScanStartRequest): Promise<IpcResult<void>> =>
-    invokeCommand<void>(IPC_CHANNELS.storageScanStart, { request }),
+  startScan: requestCommand<void>(IPC_CHANNELS.storageScanStart),
   getScanResult: (volumeId: string): Promise<IpcResult<ScanResult | null>> =>
     invokeCommand<ScanResult | null>(IPC_CHANNELS.storageScanGet, { request: { volumeId } }),
   cancelScan: (): Promise<IpcResult<void>> => invokeCommand<void>(IPC_CHANNELS.storageScanCancel),
@@ -147,33 +136,28 @@ const storage: StorageApi = {
 };
 
 const cleaner: CleanerApi = {
-  preview: (request: CleanerPreviewRequest): Promise<IpcResult<CleanerPreviewResponse>> =>
-    invokeCommand<CleanerPreviewResponse>(IPC_CHANNELS.cleanerPreview, { request }),
-  delete: (request: CleanerDeleteRequest): Promise<IpcResult<CleanerDeleteResponse>> =>
-    invokeCommand<CleanerDeleteResponse>(IPC_CHANNELS.cleanerDelete, { request }),
-  cancel: (request: CleanerCancelRequest): Promise<IpcResult<void>> =>
-    invokeCommand<void>(IPC_CHANNELS.cleanerCancel, { request }),
+  preview: requestCommand<CleanerPreviewResponse>(IPC_CHANNELS.cleanerPreview),
+  delete: requestCommand<CleanerDeleteResponse>(IPC_CHANNELS.cleanerDelete),
+  cancel: requestCommand<void>(IPC_CHANNELS.cleanerCancel),
   onProgress: (callback: (event: CleanupProgressEvent) => void): Unsubscribe =>
     subscribePush<CleanupProgressEvent>(IPC_PUSH_CHANNELS.cleanerProgress, callback),
 };
 
 const api: AppAPI = {
-  ping: (request: PingRequest): Promise<IpcResult<PingResponse>> =>
-    invokeCommand<PingResponse>(IPC_CHANNELS.ping, { request }),
-  reportRendererError: (request: ReportRendererErrorRequest): Promise<IpcResult<void>> =>
-    invokeCommand<void>(IPC_CHANNELS.reportRendererError, { request }),
   cpu,
   system,
   gpu,
   live,
+  storage,
+  cleaner,
+  ping: requestCommand<PingResponse>(IPC_CHANNELS.ping),
+  reportRendererError: requestCommand<void>(IPC_CHANNELS.reportRendererError),
   terminateProcess: (pid: number): Promise<IpcResult<void>> =>
     invokeCommand<void>(IPC_CHANNELS.processTerminate, { request: { pid } }),
   onLiveSnapshot: (callback: (snapshot: LiveSnapshot) => void): Unsubscribe =>
     subscribePush<LiveSnapshot>(IPC_PUSH_CHANNELS.liveSnapshot, callback),
   onProcessSnapshot: (callback: (snapshot: ProcessSnapshot) => void): Unsubscribe =>
     subscribePush<ProcessSnapshot>(IPC_PUSH_CHANNELS.processSnapshot, callback),
-  storage,
-  cleaner,
 };
 
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
