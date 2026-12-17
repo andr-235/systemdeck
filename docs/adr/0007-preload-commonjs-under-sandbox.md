@@ -1,5 +1,7 @@
 # Preload собирается как CommonJS под sandbox (не ESM)
 
+Статус: **superseded by [ADR 0020](0020-tauri-rust-layers-boundaries.md)** — слой Preload заменён Application API Adapter.
+
 `package.json` имеет `"type": "module"`, поэтому electron-vite 5 по умолчанию собирал preload в ESM `out/preload/index.mjs`, а `webPreferences.preload` указывал на `../preload/index.js` — файла не существовало, preload не загружался и `window.api` не появлялся в Renderer (issue #26).
 
 ## Considered Options

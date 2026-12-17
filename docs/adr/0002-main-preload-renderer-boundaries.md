@@ -1,5 +1,7 @@
 # Границы Main / Preload / Renderer и Shared-контракты
 
+Статус: **superseded by [ADR 0020](0020-tauri-rust-layers-boundaries.md)** — слои и границы Tauri + Rust.
+
 Контекст — bootstrap (ADR 0001) оставил три entry, но без явных правил: `sandbox: false`, `src/shared` отсутствовал, `preload` торчал `electronAPI`, `tsconfig.web` тянул `preload/*.d.ts` без алиасов. SD-002 требовал зафиксировать безопасные дефолты окна, куда класть кросс-слойные типы и как запретить Renderer импорт Privileged API.
 
 Решение — `src/shared/` как единственная shared-папка без runtime `electron` (`AppAPI` минимальный `interface` + `SHARED_CONTRACT_VERSION`, типы+const литералы), алиас `@shared/*` в обоих tsconfig и `electron.vite.config.ts`, `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, preload экспонит только `window.api: AppAPI` (убрали `window.electron`), разрешённые направления документированы в `docs/architecture.md` и кратко в `README.md`, автоматическая проверка `scripts/check-boundaries.mjs` встроена в `npm run build`.

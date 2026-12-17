@@ -23,7 +23,7 @@
    редирект на форум, запрет ручных лейблов (`triage:pending`, `status:in-linear`),
    кросс-линковку Linear↔GitHub, версии n8n/Node/БД/режим исполнения из шаблона.
    Контекст бага для SystemDeck: версия приложения, сборка Windows, слой
-   (`Main`/`Preload`/`Renderer`/`Shared` по `CONTEXT.md`).
+   (`Main` (Rust)/`Renderer`/`Shared` и Application API Adapter по `CONTEXT.md`).
 3. **Стартовая метка — `needs-triage`.** Гардрэйл скилла «никогда не создавать
    в Triage» относится к Linear-пайплайну n8n и здесь инвертирован: новый issue
    SystemDeck создаётся с `needs-triage`, дальше его ведёт `triage`

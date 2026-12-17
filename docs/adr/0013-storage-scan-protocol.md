@@ -1,5 +1,7 @@
 # Скан хранилища — push-протокол прогресса/отмены и lean-результат
 
+Статус: **amended by [ADR 0019](0019-storage-cleaner-rust.md)** — лёгкое `complete`-событие и чтение результата через `storage_scan_get`.
+
 EPIC 4 (Storage Analyzer). Первая долгая операция в SystemDeck: read-only обход фиксированного тома с агрегацией каталогов, top-100 файлов и сводкой по типам, с прогрессом и отменой. Решили: скан идёт один за раз и целиком в Main; прогресс — push-канал `systemdeck:push:storage:scan:progress` (throttle ~100 мс), терминальное событие того же канала несёт готовый Scan Result (`complete | cancelled | failed`); управление — invoke `storage:scan:start` / `storage:scan:cancel`, кэш читается через `storage:scan:get`. Результат — lean: агрегированное дерево каталогов (Directory Node) + Largest Files + сводка по File Type Category, без per-file дерева; кэшируется in-memory на сессию на том.
 
 ## Considered Options

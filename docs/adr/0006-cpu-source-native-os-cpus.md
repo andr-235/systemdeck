@@ -1,5 +1,7 @@
 # Источник CPU-метрик — нативный `os.cpus()` вместо `systeminformation`
 
+Статус: **superseded by [ADR 0018](0018-windows-metrics-sources-rust.md)** — источники Windows-метрик в Rust.
+
 Контекст — SD-010 требовал CPU-сервис (overall/per-core utilization, ядра, модель, тактовая) без угадывания недоступных полей и с низким overhead. Выбрали нативный `os.cpus()`: тики `user/nice/sys/idle/irq` по каждому логическому ядру, utilization считается как дельта между двумя последовательными CPU Snapshot в Main (`src/main/monitoring/cpu/CpuMonitor.ts`), статика (`model`/`speed`) из того же вызова + `os.cpus().length` для логических ядер, физические — однократный WMI `Win32_Processor.NumberOfCores` с кэшем и `null` при отказе (термин Unavailable, `CONTEXT.md`). Отдельный `systemdeck:cpu:usage` возвращает `{ overall: number|null, perCore: (number|null)[], timestamp }`, первый вызов — `null` (ленивый базлайн).
 
 ## Considered Options

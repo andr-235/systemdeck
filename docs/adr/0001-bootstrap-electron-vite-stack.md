@@ -1,5 +1,7 @@
 # Bootstrap Electron + React + TypeScript на electron-vite
 
+Статус: **superseded by [ADR 0020](0020-tauri-rust-layers-boundaries.md)** — слои и границы Tauri + Rust.
+
 Контекст — пустой репозиторий, нужно доказать toolchain до фичей мониторинга. Решили использовать официальный шаблон `electron-vite` с React + TypeScript, тремя отдельными tsconfig (strict, `tsconfig.node.json` для main/preload, `tsconfig.web.json` для renderer), `npm` с `engines >=20.19 <23`, безопасными дефолтами окна (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`) и пустым preload без IPC.
 
 ## Considered Options
