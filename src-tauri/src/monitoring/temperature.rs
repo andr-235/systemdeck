@@ -1,12 +1,11 @@
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
-use serde_json::json;
 use wmi::WMIConnection;
 
 use crate::monitoring::snapshot::TemperatureEntry;
 use crate::monitoring::wmi_worker::WmiWorker;
-use crate::monitoring::worker::{WORKER_TIMEOUT, WorkerError};
+use crate::monitoring::worker::{WorkerError, log_worker_error};
 use crate::util::logger::Logger;
 
 pub trait TemperatureSource: Send + Sync {
@@ -28,6 +27,10 @@ impl TemperatureMonitor {
 
     /// Eager probe at startup, cached for the session (including empty results).
     pub fn probe(&self) -> Vec<TemperatureEntry> {
+        if let Some(cached) = self.cached() {
+            return cached;
+        }
+        let entries = self.source.fetch().unwrap_or_default();
         let mut cache = self
             .cache
             .lock()
@@ -35,7 +38,6 @@ impl TemperatureMonitor {
         if let Some(cached) = cache.as_ref() {
             return cached.clone();
         }
-        let entries = self.source.fetch().unwrap_or_default();
         *cache = Some(entries.clone());
         entries
     }
@@ -43,6 +45,14 @@ impl TemperatureMonitor {
     /// Lazy fallback when the live tick runs before the startup probe finished.
     pub fn get_live(&self) -> Vec<TemperatureEntry> {
         self.probe()
+    }
+
+    fn cached(&self) -> Option<Vec<TemperatureEntry>> {
+        let cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.clone()
     }
 }
 
@@ -73,30 +83,33 @@ fn map_temperature_error(
     error: WorkerError,
     logger: &Logger,
 ) -> Result<Vec<TemperatureEntry>, String> {
-    match error {
-        WorkerError::Timeout => {
-            logger.error(
-                "wmi",
-                "WMI temperature probe timed out",
-                Some(&json!({ "timeoutMs": WORKER_TIMEOUT.as_millis() as u64 })),
-            );
-            Ok(Vec::new())
-        }
-        WorkerError::Disconnected => Err("WMI worker disconnected".to_owned()),
-        WorkerError::Failed(detail) => Err(detail),
+    log_worker_error(
+        logger,
+        "wmi",
+        "WMI temperature probe timed out",
+        "WMI temperature probe failed",
+        &error,
+    );
+    if error == WorkerError::Timeout {
+        Ok(Vec::new())
+    } else {
+        Err(error.detail())
     }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ThermalZoneRow {
+    #[serde(default)]
     name: Option<String>,
     current_temperature: Option<u32>,
 }
 
 fn fetch_thermal_zones(connection: &WMIConnection) -> Result<Vec<TemperatureEntry>, String> {
+    // MSAcpi_ThermalZoneTemperature has no Name property (only CurrentTemperature
+    // and InstanceName); the sensor name therefore falls back to "thermal-zone".
     let rows: Vec<ThermalZoneRow> = connection
-        .raw_query("SELECT Name, CurrentTemperature FROM MSAcpi_ThermalZoneTemperature")
+        .raw_query("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature")
         .map_err(|error| format!("WMI MSAcpi_ThermalZoneTemperature failed: {error}"))?;
     Ok(map_thermal_zones(&rows))
 }
@@ -244,13 +257,22 @@ mod tests {
     }
 
     #[test]
-    fn failed_source_returns_error_for_monitor_fallback() {
+    fn failed_source_logs_and_returns_error_for_monitor_fallback() {
         let (logger, path) = test_support::temp_logger("temperature-error-test");
         assert_eq!(
             map_temperature_error(WorkerError::Failed("access denied".to_owned()), &logger)
                 .unwrap_err(),
             "access denied"
         );
+        assert!(
+            map_temperature_error(WorkerError::Disconnected, &logger)
+                .unwrap_err()
+                .contains("disconnected")
+        );
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("WMI temperature probe failed"));
+        assert!(log.contains("access denied"));
+        assert!(log.contains("worker disconnected"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

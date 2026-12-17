@@ -9,7 +9,7 @@ use wmi::WMIConnection;
 
 use crate::monitoring::cache::CachedSource;
 use crate::monitoring::wmi_worker::WmiWorker;
-use crate::monitoring::worker::{WORKER_TIMEOUT, WorkerError};
+use crate::monitoring::worker::{WorkerError, log_worker_error};
 use crate::util::logger::Logger;
 
 const COMPUTER_NAME_BUFFER_LEN: usize = 256;
@@ -79,19 +79,17 @@ fn map_system_info_error(
     error: WorkerError,
     logger: &Logger,
 ) -> Result<SystemInfoResponse, String> {
-    match error {
-        WorkerError::Timeout => {
-            logger.error(
-                "wmi",
-                "WMI system info timed out",
-                Some(&serde_json::json!({
-                    "timeoutMs": WORKER_TIMEOUT.as_millis() as u64
-                })),
-            );
-            Ok(unavailable_system_info())
-        }
-        WorkerError::Disconnected => Err("WMI worker disconnected".to_owned()),
-        WorkerError::Failed(detail) => Err(detail),
+    log_worker_error(
+        logger,
+        "wmi",
+        "WMI system info timed out",
+        "WMI system info failed",
+        &error,
+    );
+    if error == WorkerError::Timeout {
+        Ok(unavailable_system_info())
+    } else {
+        Err(error.detail())
     }
 }
 
@@ -370,6 +368,13 @@ mod tests {
         let (logger, path) = test_support::temp_logger("system-info-disconnect-test");
         let error = map_system_info_error(WorkerError::Disconnected, &logger).unwrap_err();
         assert!(error.contains("disconnected"));
+        let error = map_system_info_error(WorkerError::Failed("access denied".to_owned()), &logger)
+            .unwrap_err();
+        assert_eq!(error, "access denied");
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("WMI system info failed"));
+        assert!(log.contains("worker disconnected"));
+        assert!(log.contains("access denied"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

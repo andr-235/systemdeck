@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use serde_json::json;
-
 use crate::monitoring::pdh_worker::PdhWorker;
 use crate::monitoring::snapshot::NetworkInterfaceMetrics;
-use crate::monitoring::worker::{WORKER_TIMEOUT, WorkerError};
+use crate::monitoring::worker::{WorkerError, log_worker_error};
 use crate::util::logger::Logger;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +22,13 @@ pub struct NetworkCounterRow {
 /// instance, non-finite values count as 0, adapters with zero total activity
 /// are hidden, insertion order is preserved.
 pub fn aggregate_network_counters(rows: &[NetworkCounterRow]) -> Vec<NetworkInterfaceMetrics> {
-    let mut entries: Vec<(String, f64, f64)> = Vec::new();
+    struct NetworkActivity {
+        id: String,
+        rx_bytes_per_sec: f64,
+        tx_bytes_per_sec: f64,
+    }
+
+    let mut entries: Vec<NetworkActivity> = Vec::new();
     for row in rows {
         let Some(name) = row.instance_name.as_deref().filter(|name| !name.is_empty()) else {
             continue;
@@ -33,26 +37,30 @@ pub fn aggregate_network_counters(rows: &[NetworkCounterRow]) -> Vec<NetworkInte
             Some(value) if value.is_finite() => value,
             _ => 0.0,
         };
-        let index = match entries.iter().position(|(id, _, _)| id == name) {
+        let index = match entries.iter().position(|entry| entry.id == name) {
             Some(index) => index,
             None => {
-                entries.push((name.to_owned(), 0.0, 0.0));
+                entries.push(NetworkActivity {
+                    id: name.to_owned(),
+                    rx_bytes_per_sec: 0.0,
+                    tx_bytes_per_sec: 0.0,
+                });
                 entries.len() - 1
             }
         };
         match row.kind {
-            NetworkCounterKind::Received => entries[index].1 = value,
-            NetworkCounterKind::Sent => entries[index].2 = value,
+            NetworkCounterKind::Received => entries[index].rx_bytes_per_sec = value,
+            NetworkCounterKind::Sent => entries[index].tx_bytes_per_sec = value,
         }
     }
     entries
         .into_iter()
-        .filter(|(_, rx, tx)| !(*rx <= 0.0 && *tx <= 0.0))
-        .map(|(id, rx, tx)| NetworkInterfaceMetrics {
-            id: id.clone(),
-            name: id,
-            rx_bytes_per_sec: rx,
-            tx_bytes_per_sec: tx,
+        .filter(|entry| !(entry.rx_bytes_per_sec <= 0.0 && entry.tx_bytes_per_sec <= 0.0))
+        .map(|entry| NetworkInterfaceMetrics {
+            id: entry.id.clone(),
+            name: entry.id,
+            rx_bytes_per_sec: entry.rx_bytes_per_sec,
+            tx_bytes_per_sec: entry.tx_bytes_per_sec,
         })
         .collect()
 }
@@ -116,17 +124,17 @@ fn map_network_error(
     error: WorkerError,
     logger: &Logger,
 ) -> Result<Vec<NetworkInterfaceMetrics>, String> {
-    match error {
-        WorkerError::Timeout => {
-            logger.error(
-                "pdh",
-                "PDH network read timed out",
-                Some(&json!({ "timeoutMs": WORKER_TIMEOUT.as_millis() as u64 })),
-            );
-            Ok(Vec::new())
-        }
-        WorkerError::Disconnected => Err("PDH worker disconnected".to_owned()),
-        WorkerError::Failed(detail) => Err(detail),
+    log_worker_error(
+        logger,
+        "pdh",
+        "PDH network read timed out",
+        "PDH network read failed",
+        &error,
+    );
+    if error == WorkerError::Timeout {
+        Ok(Vec::new())
+    } else {
+        Err(error.detail())
     }
 }
 
@@ -238,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_and_failure_return_errors() {
+    fn disconnect_and_failure_log_and_return_errors() {
         let (logger, path) = test_support::temp_logger("network-error-test");
         assert!(
             map_network_error(WorkerError::Disconnected, &logger)
@@ -250,6 +258,10 @@ mod tests {
                 .unwrap_err(),
             "access denied"
         );
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("PDH network read failed"));
+        assert!(log.contains("access denied"));
+        assert!(log.contains("worker disconnected"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

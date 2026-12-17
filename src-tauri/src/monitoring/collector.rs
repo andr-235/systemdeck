@@ -9,7 +9,7 @@ use crate::monitoring::pdh_worker::PdhWorker;
 use crate::monitoring::snapshot::LiveSnapshot;
 use crate::monitoring::temperature::{TemperatureMonitor, WindowsTemperatureSource};
 use crate::monitoring::wmi_worker::WmiWorker;
-use crate::util::logger::global_logger;
+use crate::util::logger::{Logger, global_logger};
 
 pub struct LiveCollector {
     cpu: CpuMonitor,
@@ -27,6 +27,14 @@ impl LiveCollector {
         let temperatures = Arc::new(TemperatureMonitor::new(Arc::new(
             WindowsTemperatureSource::new(Arc::new(WmiWorker::new()), Arc::clone(&logger)),
         )));
+        Self::with_shared(logger, pdh_worker, temperatures)
+    }
+
+    pub fn with_shared(
+        logger: Arc<Logger>,
+        pdh_worker: Arc<PdhWorker>,
+        temperatures: Arc<TemperatureMonitor>,
+    ) -> Self {
         Self::with_monitors(
             DiskMonitor::new(Arc::new(WindowsDiskVolumeSource)),
             NetworkMonitor::new(Arc::new(PdhNetworkSource::new(

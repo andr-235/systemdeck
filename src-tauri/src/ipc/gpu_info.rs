@@ -1,12 +1,20 @@
+use serde_json::Value;
 use tauri::State;
 
+use crate::ipc::request::assert_no_payload;
 use crate::ipc::result::IpcResult;
 use crate::ipc::state::AppState;
 use crate::ipc::wrapper::{HandlerError, with_safe_handler, with_safe_handler_async};
-use crate::monitoring::gpu::GpuInfoResponse;
+use crate::monitoring::gpu_info::GpuInfoResponse;
 
-pub fn handle_gpu_info(state: &AppState) -> IpcResult<GpuInfoResponse> {
+const INVALID_GPU_INFO_MESSAGE: &str = "Invalid gpu_info payload";
+
+pub fn handle_gpu_info_request(
+    request: Option<Value>,
+    state: &AppState,
+) -> IpcResult<GpuInfoResponse> {
     with_safe_handler("gpu_info", state, || {
+        assert_no_payload(request, INVALID_GPU_INFO_MESSAGE)?;
         state
             .gpu_info_monitor()
             .get_info()
@@ -15,11 +23,15 @@ pub fn handle_gpu_info(state: &AppState) -> IpcResult<GpuInfoResponse> {
 }
 
 #[tauri::command]
-pub async fn gpu_info(state: State<'_, AppState>) -> Result<IpcResult<GpuInfoResponse>, String> {
+pub async fn gpu_info(
+    state: State<'_, AppState>,
+    request: Option<Value>,
+) -> Result<IpcResult<GpuInfoResponse>, String> {
     let monitor = state.gpu_info_monitor_arc();
     let state_ref = state.inner();
     Ok(
         with_safe_handler_async("gpu_info", state_ref, move || async move {
+            assert_no_payload(request, INVALID_GPU_INFO_MESSAGE)?;
             let result = tauri::async_runtime::spawn_blocking(move || monitor.get_info())
                 .await
                 .map_err(|error| {
@@ -36,11 +48,12 @@ mod tests {
     use super::*;
     use crate::ipc::result::codes;
     use crate::monitoring::cpu_info::{CpuInfoMonitor, WindowsCpuInfoSource};
-    use crate::monitoring::gpu::{GpuInfoAdapter, GpuInfoMonitor, GpuInfoSource};
+    use crate::monitoring::gpu_info::{GpuInfoAdapter, GpuInfoMonitor, GpuInfoSource};
     use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
     use crate::monitoring::temperature::{TemperatureMonitor, WindowsTemperatureSource};
     use crate::monitoring::wmi_worker::WmiWorker;
     use crate::util::test_support;
+    use serde_json::json;
     use std::fs;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,12 +107,12 @@ mod tests {
     #[test]
     fn gpu_info_response_mirrors_shared_contract_json_and_caches() {
         let (state, path, source) = test_state(Ok(vec![sample_adapter()]));
-        let first = handle_gpu_info(&state);
+        let first = handle_gpu_info_request(None, &state);
         assert_eq!(
             serde_json::to_string(&first).unwrap(),
             r#"{"ok":true,"data":{"adapters":[{"name":"NVIDIA GeForce RTX 3060","vendor":"NVIDIA","dedicatedMemoryBytes":12884901888,"sharedMemoryBytes":null,"driverVersion":"31.0.15.3699"}]}}"#
         );
-        let _ = handle_gpu_info(&state);
+        let _ = handle_gpu_info_request(Some(Value::Null), &state);
         assert_eq!(source.calls.load(Ordering::SeqCst), 1);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -109,7 +122,7 @@ mod tests {
         let (state, path, _) = test_state(Err(
             "WMI Win32_VideoController failed: access denied".to_owned()
         ));
-        let response = handle_gpu_info(&state);
+        let response = handle_gpu_info_request(None, &state);
         let json = serde_json::to_string(&response).unwrap();
         assert_eq!(
             json,
@@ -126,13 +139,29 @@ mod tests {
     }
 
     #[test]
+    fn gpu_info_rejects_non_null_payload_without_fetching() {
+        let (state, path, source) = test_state(Ok(vec![sample_adapter()]));
+        let response = handle_gpu_info_request(Some(json!({ "unexpected": true })), &state);
+        assert_eq!(
+            serde_json::to_string(&response).unwrap(),
+            format!(
+                r#"{{"ok":false,"error":{{"code":"{}","message":"{}"}}}}"#,
+                codes::VALIDATION_FAILED,
+                INVALID_GPU_INFO_MESSAGE
+            )
+        );
+        assert_eq!(source.calls.load(Ordering::SeqCst), 0);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn gpu_info_is_rate_limited_after_20_requests() {
         let (state, path, _) = test_state(Ok(vec![sample_adapter()]));
         for _ in 0..20 {
-            let response = handle_gpu_info(&state);
+            let response = handle_gpu_info_request(None, &state);
             assert!(matches!(response, IpcResult::Ok(_)));
         }
-        let limited = handle_gpu_info(&state);
+        let limited = handle_gpu_info_request(None, &state);
         assert_eq!(
             serde_json::to_string(&limited).unwrap(),
             format!(

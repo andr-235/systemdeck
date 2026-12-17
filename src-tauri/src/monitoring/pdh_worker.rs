@@ -1,7 +1,4 @@
-use std::any::Any;
 use std::mem::size_of;
-use std::sync::{Mutex, mpsc};
-use std::time::Duration;
 
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
@@ -10,7 +7,7 @@ use windows::Win32::System::Performance::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::monitoring::worker::{WORKER_TIMEOUT, WorkerError, receive_with_timeout};
+use crate::monitoring::worker::{Worker, WorkerError, ensure_open};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdhSample {
@@ -30,17 +27,14 @@ impl Drop for CounterSet {
 }
 
 #[derive(Default)]
-struct PdhState {
-    network: Option<Result<CounterSet, String>>,
-    gpu: Option<Result<CounterSet, String>>,
+pub struct PdhState {
+    network: Option<CounterSet>,
+    gpu: Option<CounterSet>,
 }
 
 impl PdhState {
     fn read_network(&mut self) -> Result<(Vec<PdhSample>, Vec<PdhSample>), String> {
-        let set = match self.network.get_or_insert_with(open_network_query) {
-            Ok(set) => set,
-            Err(error) => return Err(error.clone()),
-        };
+        let set = ensure_open(&mut self.network, open_network_query)?;
         let Some(mut arrays) = collect_counter_set(set)? else {
             return Ok((Vec::new(), Vec::new()));
         };
@@ -50,10 +44,7 @@ impl PdhState {
     }
 
     fn read_gpu(&mut self) -> Result<Vec<PdhSample>, String> {
-        let set = match self.gpu.get_or_insert_with(open_gpu_query) {
-            Ok(set) => set,
-            Err(error) => return Err(error.clone()),
-        };
+        let set = ensure_open(&mut self.gpu, open_gpu_query)?;
         let Some(mut arrays) = collect_counter_set(set)? else {
             return Ok(Vec::new());
         };
@@ -190,48 +181,13 @@ fn sample_from_item(item: &PDH_FMT_COUNTERVALUE_ITEM_W) -> PdhSample {
     }
 }
 
-type BoxedJob = Box<dyn FnOnce(&mut PdhState) -> Result<Box<dyn Any + Send>, String> + Send>;
-type ReplySender = mpsc::Sender<Result<Box<dyn Any + Send>, String>>;
-type QueuedJob = (BoxedJob, ReplySender);
-
 /// Owns the persistent PDH queries for network and GPU on a dedicated thread.
-/// A hung PDH call blocks only this worker, never the live tick directly.
-pub struct PdhWorker {
-    sender: Mutex<Option<mpsc::Sender<QueuedJob>>>,
-}
+/// Failed query opens are not cached, so the next read retries them.
+pub type PdhWorker = Worker<PdhState>;
 
-impl PdhWorker {
+impl Worker<PdhState> {
     pub fn new() -> Self {
-        Self {
-            sender: Mutex::new(None),
-        }
-    }
-
-    fn query<T, F>(&self, job: F) -> Result<T, WorkerError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut PdhState) -> Result<T, String> + Send + 'static,
-    {
-        self.query_with_timeout(job, WORKER_TIMEOUT)
-    }
-
-    fn query_with_timeout<T, F>(&self, job: F, timeout: Duration) -> Result<T, WorkerError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut PdhState) -> Result<T, String> + Send + 'static,
-    {
-        let sender = self.sender().map_err(WorkerError::Failed)?;
-        let (reply_sender, reply_receiver) = mpsc::channel();
-        let wrapped: BoxedJob =
-            Box::new(move |state| job(state).map(|value| Box::new(value) as Box<dyn Any + Send>));
-        sender
-            .send((wrapped, reply_sender))
-            .map_err(|_| WorkerError::Failed("PDH worker unavailable".to_owned()))?;
-        let boxed = receive_with_timeout(&reply_receiver, timeout)?;
-        boxed
-            .downcast::<T>()
-            .map(|value| *value)
-            .map_err(|_| WorkerError::Failed("PDH worker returned unexpected type".to_owned()))
+        Self::with_name("PDH")
     }
 
     pub fn read_network(&self) -> Result<(Vec<PdhSample>, Vec<PdhSample>), WorkerError> {
@@ -241,41 +197,18 @@ impl PdhWorker {
     pub fn read_gpu(&self) -> Result<Vec<PdhSample>, WorkerError> {
         self.query(PdhState::read_gpu)
     }
-
-    fn sender(&self) -> Result<mpsc::Sender<QueuedJob>, String> {
-        let mut sender = self
-            .sender
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(existing) = sender.as_ref() {
-            return Ok(existing.clone());
-        }
-        let (job_sender, job_receiver) = mpsc::channel::<QueuedJob>();
-        std::thread::Builder::new()
-            .name("pdh-worker".to_owned())
-            .spawn(move || pdh_worker_loop(job_receiver))
-            .map_err(|error| format!("spawn PDH worker: {error}"))?;
-        *sender = Some(job_sender.clone());
-        Ok(job_sender)
-    }
 }
 
-impl Default for PdhWorker {
+impl Default for Worker<PdhState> {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn pdh_worker_loop(receiver: mpsc::Receiver<QueuedJob>) {
-    let mut state = PdhState::default();
-    while let Ok((job, reply)) = receiver.recv() {
-        let _ = reply.send(job(&mut state));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use windows::Win32::System::Performance::{
         PDH_CSTATUS_INVALID_DATA, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_0,
     };

@@ -64,13 +64,12 @@ pub fn build_disk_volume(
     id: &str,
     name: Option<String>,
     file_system: Option<String>,
-    total: Option<u64>,
+    total: u64,
     free: Option<u64>,
-) -> Option<DiskVolumeMetrics> {
-    let total = total?;
+) -> DiskVolumeMetrics {
     let used = free.map(|free_bytes| total.saturating_sub(free_bytes));
     let percent = used.map(|used_bytes| percent_from(total, used_bytes));
-    Some(DiskVolumeMetrics {
+    DiskVolumeMetrics {
         id: id.to_owned(),
         name: name.as_deref().and_then(|value| non_empty(Some(value))),
         file_system: file_system
@@ -80,7 +79,7 @@ pub fn build_disk_volume(
         used,
         free,
         percent,
-    })
+    }
 }
 
 fn read_disk_volumes() -> Result<Vec<DiskVolumeMetrics>, String> {
@@ -110,6 +109,7 @@ fn read_disk_volumes() -> Result<Vec<DiskVolumeMetrics>, String> {
         let root_ptr = PCWSTR(wide.as_ptr());
         let mut total = 0u64;
         let mut free = 0u64;
+        // Volume without a readable total size is skipped (ADR 0018 parity).
         if unsafe { GetDiskFreeSpaceExW(root_ptr, None, Some(&mut total), Some(&mut free)) }
             .is_err()
         {
@@ -137,9 +137,7 @@ fn read_disk_volumes() -> Result<Vec<DiskVolumeMetrics>, String> {
             (None, None)
         };
         let id = root.trim_end_matches('\\');
-        if let Some(volume) = build_disk_volume(id, name, file_system, Some(total), Some(free)) {
-            volumes.push(volume);
-        }
+        volumes.push(build_disk_volume(id, name, file_system, total, Some(free)));
     }
     Ok(volumes)
 }
@@ -192,10 +190,10 @@ mod tests {
                 "C:",
                 Some("".to_owned()),
                 Some("NTFS".to_owned()),
-                Some(239_934_107_648),
+                239_934_107_648,
                 Some(150_066_184_192),
             ),
-            Some(DiskVolumeMetrics {
+            DiskVolumeMetrics {
                 id: "C:".to_owned(),
                 name: None,
                 file_system: Some("NTFS".to_owned()),
@@ -203,18 +201,16 @@ mod tests {
                 used: Some(89_867_923_456),
                 free: Some(150_066_184_192),
                 percent: Some(37.5),
-            })
+            }
         );
 
-        let without_free =
-            build_disk_volume("D:", Some(" ".to_owned()), None, Some(1000), None).unwrap();
+        let without_free = build_disk_volume("D:", Some(" ".to_owned()), None, 1000, None);
         assert_eq!(without_free.name, None);
         assert_eq!(without_free.file_system, None);
         assert_eq!(without_free.used, None);
         assert_eq!(without_free.percent, None);
 
-        assert_eq!(build_disk_volume("Z:", None, None, None, Some(1)), None);
-        let over_free = build_disk_volume("E:", None, None, Some(100), Some(200)).unwrap();
+        let over_free = build_disk_volume("E:", None, None, 100, Some(200));
         assert_eq!(over_free.used, Some(0));
         assert_eq!(over_free.percent, Some(0.0));
     }

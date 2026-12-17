@@ -47,12 +47,20 @@ pub fn run() {
 
     builder
         .setup(move |app| {
-            let temperature_monitor = app.state::<AppState>().temperature_monitor_arc();
-            let _ = std::thread::Builder::new()
+            let state = app.state::<AppState>();
+            let temperature_monitor = state.temperature_monitor_arc();
+            if let Err(error) = std::thread::Builder::new()
                 .name("temperature-probe".to_owned())
                 .spawn(move || {
                     let _ = temperature_monitor.probe();
-                });
+                })
+            {
+                state.logger().error(
+                    "monitoring",
+                    "temperature probe thread failed to start",
+                    Some(&serde_json::json!({ "error": error.to_string() })),
+                );
+            }
             let config = app
                 .config()
                 .app

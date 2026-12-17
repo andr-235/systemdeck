@@ -4,6 +4,7 @@ pub mod cpu;
 pub mod cpu_info;
 pub mod disk;
 pub mod gpu;
+pub mod gpu_info;
 pub mod live_scheduler;
 pub mod memory;
 pub mod network;
