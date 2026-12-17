@@ -4,6 +4,7 @@ dist
 coverage
 package-lock.json
 .agents
+.github/modernize
 src-tauri/target
 src-tauri/gen
 src-tauri/icons
