@@ -173,6 +173,16 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
+    fn expect_ipc_error(error: HandlerError, expected_code: &str, expected_message: &str) {
+        match error {
+            HandlerError::Ipc(ipc_error) => {
+                assert_eq!(ipc_error.code, expected_code);
+                assert_eq!(ipc_error.message, expected_message);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
     #[test]
     fn parses_volume_request_and_rejects_invalid_ids_with_validation_error() {
         let (logger, path) = test_support::temp_logger("storage-scan-ipc-test");
@@ -190,13 +200,7 @@ mod tests {
             Some(json!({ "volumeId": 42 })),
         ] {
             let error = parse_volume_request(payload, &state).unwrap_err();
-            match error {
-                HandlerError::Ipc(ipc_error) => {
-                    assert_eq!(ipc_error.code, codes::VALIDATION_FAILED);
-                    assert_eq!(ipc_error.message, INVALID_VOLUME_MESSAGE);
-                }
-                other => panic!("unexpected error: {other:?}"),
-            }
+            expect_ipc_error(error, codes::VALIDATION_FAILED, INVALID_VOLUME_MESSAGE);
         }
 
         let log = fs::read_to_string(&path).unwrap();
@@ -206,23 +210,16 @@ mod tests {
 
     #[test]
     fn maps_scan_errors_to_contract_codes_and_safe_internal_error() {
-        let active = map_scan_error(ScanError::AlreadyActive);
-        match active {
-            HandlerError::Ipc(ipc_error) => {
-                assert_eq!(ipc_error.code, codes::SCAN_ALREADY_ACTIVE);
-                assert_eq!(ipc_error.message, SCAN_ALREADY_ACTIVE_MESSAGE);
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
-
-        let not_active = map_scan_error(ScanError::NotActive);
-        match not_active {
-            HandlerError::Ipc(ipc_error) => {
-                assert_eq!(ipc_error.code, codes::SCAN_NOT_ACTIVE);
-                assert_eq!(ipc_error.message, SCAN_NOT_ACTIVE_MESSAGE);
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        expect_ipc_error(
+            map_scan_error(ScanError::AlreadyActive),
+            codes::SCAN_ALREADY_ACTIVE,
+            SCAN_ALREADY_ACTIVE_MESSAGE,
+        );
+        expect_ipc_error(
+            map_scan_error(ScanError::NotActive),
+            codes::SCAN_NOT_ACTIVE,
+            SCAN_NOT_ACTIVE_MESSAGE,
+        );
 
         let failed = map_scan_error(ScanError::Failed("secret detail".to_owned()));
         assert!(matches!(

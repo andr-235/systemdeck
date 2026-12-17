@@ -598,49 +598,67 @@ mod tests {
         }
     }
 
+    fn fake_entry(
+        child: &FakeItem,
+        kind: ScanEntryKind,
+        metadata: Option<ScanEntryMetadata>,
+    ) -> ScanDirEntry {
+        ScanDirEntry {
+            name: child.name.clone(),
+            kind,
+            metadata,
+        }
+    }
+
+    fn entry_meta(size_bytes: u64, is_file: bool) -> ScanEntryMetadata {
+        ScanEntryMetadata {
+            size_bytes,
+            is_file,
+        }
+    }
+
+    fn type_total(category: FileTypeCategory, size_bytes: u64, file_count: u64) -> FileTypeTotal {
+        FileTypeTotal {
+            category,
+            size_bytes,
+            file_count,
+        }
+    }
+
+    fn child_names(result: &ScanResult) -> Vec<&str> {
+        result
+            .tree
+            .children
+            .iter()
+            .map(|child| child.name.as_str())
+            .collect()
+    }
+
     fn build_fs(root_path: &str, root: FakeItem) -> FakeFs {
         fn insert(dirs: &mut HashMap<String, FakeDir>, path: &str, item: FakeItem) {
             let mut entries = Vec::new();
             let mut child_dirs = Vec::new();
             for child in item.children {
                 let entry = match child.kind {
-                    FakeKind::File => ScanDirEntry {
-                        name: child.name.clone(),
-                        kind: ScanEntryKind::File,
-                        metadata: Some(ScanEntryMetadata {
-                            size_bytes: child.size,
-                            is_file: true,
-                        }),
-                    },
-                    FakeKind::StatError => ScanDirEntry {
-                        name: child.name.clone(),
-                        kind: ScanEntryKind::File,
-                        metadata: None,
-                    },
-                    FakeKind::NonFile => ScanDirEntry {
-                        name: child.name.clone(),
-                        kind: ScanEntryKind::Other,
-                        metadata: Some(ScanEntryMetadata {
-                            size_bytes: child.size,
-                            is_file: false,
-                        }),
-                    },
-                    FakeKind::Reparse => ScanDirEntry {
-                        name: child.name.clone(),
-                        kind: ScanEntryKind::ReparsePoint,
-                        metadata: Some(ScanEntryMetadata {
-                            size_bytes: child.size,
-                            is_file: false,
-                        }),
-                    },
-                    FakeKind::Dir => ScanDirEntry {
-                        name: child.name.clone(),
-                        kind: ScanEntryKind::Directory,
-                        metadata: Some(ScanEntryMetadata {
-                            size_bytes: 0,
-                            is_file: false,
-                        }),
-                    },
+                    FakeKind::File => fake_entry(
+                        &child,
+                        ScanEntryKind::File,
+                        Some(entry_meta(child.size, true)),
+                    ),
+                    FakeKind::StatError => fake_entry(&child, ScanEntryKind::File, None),
+                    FakeKind::NonFile => fake_entry(
+                        &child,
+                        ScanEntryKind::Other,
+                        Some(entry_meta(child.size, false)),
+                    ),
+                    FakeKind::Reparse => fake_entry(
+                        &child,
+                        ScanEntryKind::ReparsePoint,
+                        Some(entry_meta(child.size, false)),
+                    ),
+                    FakeKind::Dir => {
+                        fake_entry(&child, ScanEntryKind::Directory, Some(entry_meta(0, false)))
+                    }
                 };
                 entries.push(entry);
                 if child.kind == FakeKind::Dir {
@@ -765,15 +783,7 @@ mod tests {
         assert_eq!(result.tree.files_bytes, 60);
         assert_eq!(result.tree.file_count, 6);
         assert!(!result.tree.inaccessible);
-        assert_eq!(
-            result
-                .tree
-                .children
-                .iter()
-                .map(|child| child.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["Games", "Windows", "locked"]
-        );
+        assert_eq!(child_names(&result), vec!["Games", "Windows", "locked"]);
         let games = &result.tree.children[0];
         assert_eq!(games.size_bytes, 620);
         assert_eq!(games.files_bytes, 500);
@@ -836,51 +846,15 @@ mod tests {
         assert_eq!(
             result.type_totals,
             vec![
-                FileTypeTotal {
-                    category: FileTypeCategory::Documents,
-                    size_bytes: 50,
-                    file_count: 1,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Images,
-                    size_bytes: 0,
-                    file_count: 0,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Video,
-                    size_bytes: 0,
-                    file_count: 0,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Audio,
-                    size_bytes: 0,
-                    file_count: 0,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Archives,
-                    size_bytes: 0,
-                    file_count: 0,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Installers,
-                    size_bytes: 500,
-                    file_count: 1,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Code,
-                    size_bytes: 200,
-                    file_count: 1,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::System,
-                    size_bytes: 100,
-                    file_count: 1,
-                },
-                FileTypeTotal {
-                    category: FileTypeCategory::Other,
-                    size_bytes: 130,
-                    file_count: 2,
-                },
+                type_total(FileTypeCategory::Documents, 50, 1),
+                type_total(FileTypeCategory::Images, 0, 0),
+                type_total(FileTypeCategory::Video, 0, 0),
+                type_total(FileTypeCategory::Audio, 0, 0),
+                type_total(FileTypeCategory::Archives, 0, 0),
+                type_total(FileTypeCategory::Installers, 500, 1),
+                type_total(FileTypeCategory::Code, 200, 1),
+                type_total(FileTypeCategory::System, 100, 1),
+                type_total(FileTypeCategory::Other, 130, 2),
             ]
         );
     }
@@ -972,15 +946,7 @@ mod tests {
         let mut progress = no_progress();
         let is_cancelled = || false;
         let result = run_scan("C:", &fs, &clock, 10, &is_cancelled, &mut progress).unwrap();
-        assert_eq!(
-            result
-                .tree
-                .children
-                .iter()
-                .map(|child| child.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha", "Beta", "gamma"]
-        );
+        assert_eq!(child_names(&result), vec!["alpha", "Beta", "gamma"]);
 
         let sized_dirs = vec![
             FakeItem::dir("small", vec![FakeItem::file("s.txt", 5)]),
@@ -988,15 +954,7 @@ mod tests {
         ];
         let fs = build_fs("C:\\", FakeItem::dir("C:", sized_dirs));
         let result = run_scan("C:", &fs, &clock, 10, &is_cancelled, &mut progress).unwrap();
-        assert_eq!(
-            result
-                .tree
-                .children
-                .iter()
-                .map(|child| child.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["large", "small"]
-        );
+        assert_eq!(child_names(&result), vec!["large", "small"]);
     }
 
     #[test]

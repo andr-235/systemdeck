@@ -415,10 +415,59 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
+    fn default_manager() -> (ScanManager, Arc<RecordingSink>, PathBuf) {
+        new_manager(
+            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
+            ScanManager::DEFAULT_THROTTLE_MS,
+        )
+    }
+
+    fn has_event(events: &[ScanProgressEvent], predicate: fn(&ScanProgressEvent) -> bool) -> bool {
+        events.iter().any(predicate)
+    }
+
+    fn assert_progress_and_complete(sink: &RecordingSink) {
+        let events = sink.events();
+        assert!(has_event(&events, |event| matches!(
+            event,
+            ScanProgressEvent::Scanning { .. }
+        )));
+        assert!(has_event(&events, |event| matches!(
+            event,
+            ScanProgressEvent::Complete { .. }
+        )));
+    }
+
     fn run_to_finish(manager: &mut ScanManager, volume_id: &str) -> Result<(), ScanError> {
         let job = manager.start_scan(volume_id)?;
         let outcome = job.run();
         manager.finish_scan(volume_id, outcome)
+    }
+
+    fn assert_cancelled_scan(cancel_before_walk: bool) {
+        let (mut manager, sink, path) = default_manager();
+        let job = manager.start_scan("X:").unwrap();
+        if cancel_before_walk {
+            manager.cancel_scan().unwrap();
+            let outcome = job.run();
+            assert_eq!(outcome, ScanOutcome::Cancelled);
+            manager.finish_scan("X:", outcome).unwrap();
+        } else {
+            let outcome = job.run();
+            manager.cancel_scan().unwrap();
+            manager.finish_scan("X:", outcome).unwrap();
+        }
+        assert!(manager.get_scan_result("X:").is_none());
+        let events = sink.events();
+        assert!(has_event(&events, |event| matches!(
+            event,
+            ScanProgressEvent::Cancelled { .. }
+        )));
+        assert!(!has_event(&events, |event| matches!(
+            event,
+            ScanProgressEvent::Complete { .. }
+        )));
+        cleanup(&path);
     }
 
     #[test]
@@ -428,10 +477,7 @@ mod tests {
 
     #[test]
     fn returns_none_before_scan_and_caches_completed_scan() {
-        let (mut manager, sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
+        let (mut manager, sink, path) = default_manager();
         assert!(manager.get_scan_result("X:").is_none());
         assert!(manager.get_scan_result("Y:").is_none());
 
@@ -443,26 +489,13 @@ mod tests {
         assert!(manager.get_scan_result("Y:").is_none());
         assert!(!manager.is_active());
 
-        let events = sink.events();
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Scanning { .. }))
-        );
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
+        assert_progress_and_complete(&sink);
         cleanup(&path);
     }
 
     #[test]
     fn rejects_second_start_while_scan_is_active() {
-        let (mut manager, _sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
+        let (mut manager, _sink, path) = default_manager();
         let job = manager.start_scan("X:").unwrap();
         assert!(manager.is_active());
         assert!(matches!(
@@ -478,10 +511,7 @@ mod tests {
 
     #[test]
     fn cancel_without_active_scan_returns_not_active() {
-        let (mut manager, _sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
+        let (mut manager, _sink, path) = default_manager();
         assert_eq!(manager.cancel_scan().unwrap_err(), ScanError::NotActive);
         run_to_finish(&mut manager, "X:").unwrap();
         assert_eq!(manager.cancel_scan().unwrap_err(), ScanError::NotActive);
@@ -490,53 +520,12 @@ mod tests {
 
     #[test]
     fn cancellation_emits_cancelled_event_and_does_not_cache_result() {
-        let (mut manager, sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
-        let job = manager.start_scan("X:").unwrap();
-        manager.cancel_scan().unwrap();
-        let outcome = job.run();
-        assert_eq!(outcome, ScanOutcome::Cancelled);
-        manager.finish_scan("X:", outcome).unwrap();
-        assert!(manager.get_scan_result("X:").is_none());
-        let events = sink.events();
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Cancelled { .. }))
-        );
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
-        cleanup(&path);
+        assert_cancelled_scan(true);
     }
 
     #[test]
     fn cancel_after_walk_before_finish_still_emits_cancelled() {
-        let (mut manager, sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
-        let job = manager.start_scan("X:").unwrap();
-        let outcome = job.run();
-        manager.cancel_scan().unwrap();
-        manager.finish_scan("X:", outcome).unwrap();
-        assert!(manager.get_scan_result("X:").is_none());
-        let events = sink.events();
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Cancelled { .. }))
-        );
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
-        cleanup(&path);
+        assert_cancelled_scan(false);
     }
 
     #[test]
@@ -563,11 +552,10 @@ mod tests {
         assert_eq!(failed.0, "X:");
         assert_eq!(failed.1, SAFE_SCAN_FAILED_MESSAGE);
         assert!(!failed.1.contains("boom"));
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
+        assert!(!has_event(&events, |event| matches!(
+            event,
+            ScanProgressEvent::Complete { .. }
+        )));
 
         let log = fs::read_to_string(&path).unwrap();
         assert!(log.contains("storage scan failed"));
@@ -629,34 +617,20 @@ mod tests {
             .filter(|event| matches!(event, ScanProgressEvent::Scanning { .. }))
             .count();
         assert_eq!(scanning, 1);
-        assert!(
-            throttled_events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
+        assert!(has_event(&throttled_events, |event| matches!(
+            event,
+            ScanProgressEvent::Complete { .. }
+        )));
         cleanup(&throttled_path);
     }
 
     #[test]
     fn running_push_failure_does_not_fail_scan_and_terminal_is_still_attempted() {
-        let (mut manager, sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
+        let (mut manager, sink, path) = default_manager();
         sink.fail_scanning.store(true, Ordering::SeqCst);
         run_to_finish(&mut manager, "X:").unwrap();
         assert_eq!(manager.get_scan_result("X:").unwrap().total_bytes, 10);
-        let events = sink.events();
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Scanning { .. }))
-        );
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
+        assert_progress_and_complete(&sink);
         let log = fs::read_to_string(&path).unwrap();
         assert!(log.contains("scan progress push failed"));
         cleanup(&path);
@@ -664,19 +638,15 @@ mod tests {
 
     #[test]
     fn terminal_push_failure_keeps_result_and_clears_active_scan() {
-        let (mut manager, sink, path) = new_manager(
-            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
-            ScanManager::DEFAULT_THROTTLE_MS,
-        );
+        let (mut manager, sink, path) = default_manager();
         sink.fail_all.store(true, Ordering::SeqCst);
         run_to_finish(&mut manager, "X:").unwrap();
         assert!(!manager.is_active());
         assert_eq!(manager.get_scan_result("X:").unwrap().total_bytes, 10);
-        assert!(
-            sink.events()
-                .iter()
-                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
-        );
+        assert!(has_event(&sink.events(), |event| matches!(
+            event,
+            ScanProgressEvent::Complete { .. }
+        )));
         cleanup(&path);
     }
 }
