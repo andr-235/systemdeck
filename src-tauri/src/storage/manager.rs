@@ -137,7 +137,17 @@ impl ScanManager {
     }
 
     pub fn finish_scan(&mut self, volume_id: &str, outcome: ScanOutcome) -> Result<(), ScanError> {
+        let cancelling = self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.token.is_cancelled());
         self.active = None;
+        // Отмена, пришедшая после окончания обхода, но до финализации, тоже даёт cancelled.
+        let outcome = if cancelling {
+            ScanOutcome::Cancelled
+        } else {
+            outcome
+        };
         match outcome {
             ScanOutcome::Complete(result) => {
                 self.cache.insert(volume_id.to_owned(), result);
@@ -488,6 +498,31 @@ mod tests {
         manager.cancel_scan().unwrap();
         let outcome = job.run();
         assert_eq!(outcome, ScanOutcome::Cancelled);
+        manager.finish_scan("X:", outcome).unwrap();
+        assert!(manager.get_scan_result("X:").is_none());
+        let events = sink.events();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanProgressEvent::Cancelled { .. }))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ScanProgressEvent::Complete { .. }))
+        );
+        cleanup(&path);
+    }
+
+    #[test]
+    fn cancel_after_walk_before_finish_still_emits_cancelled() {
+        let (mut manager, sink, path) = new_manager(
+            Arc::new(StaticFs::files(vec![file_entry("a.bin", 10)])),
+            ScanManager::DEFAULT_THROTTLE_MS,
+        );
+        let job = manager.start_scan("X:").unwrap();
+        let outcome = job.run();
+        manager.cancel_scan().unwrap();
         manager.finish_scan("X:", outcome).unwrap();
         assert!(manager.get_scan_result("X:").is_none());
         let events = sink.events();

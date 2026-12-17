@@ -89,15 +89,8 @@ impl ScanFs for SystemScanFs {
                         }),
                     )
                 }
-                Err(_) => {
-                    let kind = match entry.file_type() {
-                        Ok(file_type) if file_type.is_symlink() => ScanEntryKind::ReparsePoint,
-                        Ok(file_type) if file_type.is_dir() => ScanEntryKind::Directory,
-                        Ok(file_type) if file_type.is_file() => ScanEntryKind::File,
-                        _ => ScanEntryKind::Other,
-                    };
-                    (kind, None)
-                }
+                // Без метаданных тип неизвестен: запись пропускается, без обхода по file_type/is_dir.
+                Err(_) => (ScanEntryKind::Other, None),
             };
             entries.push(ScanDirEntry {
                 name,

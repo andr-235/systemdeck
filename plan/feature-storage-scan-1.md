@@ -10,7 +10,7 @@ tags: [feature, migration, architecture, tauri, rust, storage]
 
 # Introduction
 
-![Status: Completed](https://img.shields.io/badge/status-In%20progress-yellow)
+![Status: Completed](https://img.shields.io/badge/status-Completed-green)
 
 Реализация четвёртого (Storage Scan) вертикального среза миграции SystemDeck с Electron на Tauri 2 + Rust в рамках карты #72 и плана `plan/process-tauri-migration-slices-1.md` (фаза 4). Спецификация — issue #106, тикеты — #107 (лёгкое `complete`-событие Scan и адаптация `useStorageScan`) и #108 (Rust-ядро `storage` и команды `storage_scan_start`/`storage_scan_get`/`storage_scan_cancel`). Один PR закрывает #106, #107, #108. Electron-слой заморожен и остаётся запускаемым; Renderer-компоненты и их тесты на моках `window.api` не меняются.
 
@@ -23,7 +23,7 @@ tags: [feature, migration, architecture, tauri, rust, storage]
 - **REQ-005**: Тонкие async-команды Tauri `storage_scan_start`/`storage_scan_get`/`storage_scan_cancel` в `ipc/`: `ScanManager` в `Arc<tokio::sync::Mutex<...>>` с короткими критическими секциями, `spawn_blocking` для обхода, валидация `volumeId` (`VALIDATION_FAILED`), `IpcResult` через существующую обёртку (rate-limit 20/с, `with_safe_handler`), push через `emit_to("main", "systemdeck:push:storage:scan:progress", ...)`.
 - **REQ-006**: Ошибки и логи: наружу только безопасный `IpcError` без `stack`, полный текст `io::Error` пишется только в Rust Application Log с Log Redaction; PowerShell/Node/`walkdir`/`rayon`/`trash` не используются.
 - **REQ-007**: Smoke расширяется проверкой формы `storage_scan_get` для валидного фиксированного тома (`null` или `ScanResult`), негативной валидацией некорректного `volumeId` (`VALIDATION_FAILED`) и `storage_scan_cancel` без активного скана (`SCAN_NOT_ACTIVE`); полный скан тома в smoke не запускается (таймаут 60 с).
-- **REQ-008**: Гейты не ослабляются: `npm run check` (включая `check:rust`: fmt/clippy/test `--locked`, `check:boundaries`, `check:file-size`) и `npm run smoke` зелёные; Renderer-тесты и Electron не меняются; ручной чек-лист Windows «Electron ↔ Tauri» заполняется человеком в PR до приёмки среза.
+- **REQ-008**: Гейты не ослабляются: `npm run check` (включая `check:rust`: fmt/clippy/test `--locked`, `check:boundaries`, `check:file-size`) и `npm run smoke` зелёные; Renderer-компоненты и их тесты, а также Electron не меняются (меняются только `useStorageScan` и его тесты); ручной чек-лист Windows «Electron ↔ Tauri» заполняется человеком в PR до приёмки среза.
 - **SEC-001**: Privileged API только в Main (Rust-ядро) и `src-tauri/src/ipc/`; `@tauri-apps/*` только в Application API Adapter; capabilities и CSP не ослабляются; Log Redaction не обходится; `volumeId` валидируется в Rust.
 - **CON-001**: Один крейт `src-tauri`, `edition = "2024"`, rustfmt `max_width = 100`, clippy `-D warnings`, inline `#[cfg(test)]`; чистая логика `storage` не импортирует `tauri` (только `ipc/`).
 - **CON-002**: Разрешённые ADR 0019 отклонения (лёгкое `complete`, ordinal-сравнение, любой reparse point — лист, детерминированный tie-break) отражены в ADR 0019 и этом плане/PR; Electron остаётся референсом паритета до cutover.
