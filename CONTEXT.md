@@ -65,8 +65,8 @@ _Avoid_: File log, Electron log
 _Avoid_: Catch boundary, Fallback UI
 
 **Log Redaction**:
-Правило Application Log заменять значения ключей `password|token|secret|key|auth|credential` на `[REDACTED]` перед записью.
-Сканируются только имена ключей: секрет внутри значения строки (например в `message` или URL) не детектится — осознанный компромисс против ложных срабатываний.
+Правило Application Log заменять значения ключей `password|token|secret|key|auth|credential` и пары «ключ: значение»/«ключ=значение» в строковых полях (`msg`, `meta`, stack) на `[REDACTED]` перед записью.
+_Сканируются имена ключей и key-value пары внутри строк: `{"password":"..."}` и `token=...` редактируются; произвольный текст без ключей не изменяется._
 _Avoid_: Sanitization, Masking
 
 **Live Snapshot**:

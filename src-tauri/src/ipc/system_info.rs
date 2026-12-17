@@ -1,7 +1,8 @@
 use tauri::State;
 
 use crate::ipc::result::IpcResult;
-use crate::ipc::wrapper::{AppState, HandlerError, with_safe_handler};
+use crate::ipc::state::AppState;
+use crate::ipc::wrapper::{HandlerError, with_safe_handler, with_safe_handler_async};
 use crate::monitoring::system_info::SystemInfoResponse;
 
 pub fn handle_system_info(state: &AppState) -> IpcResult<SystemInfoResponse> {
@@ -14,8 +15,22 @@ pub fn handle_system_info(state: &AppState) -> IpcResult<SystemInfoResponse> {
 }
 
 #[tauri::command]
-pub fn system_info(state: State<'_, AppState>) -> IpcResult<SystemInfoResponse> {
-    handle_system_info(state.inner())
+pub async fn system_info(
+    state: State<'_, AppState>,
+) -> Result<IpcResult<SystemInfoResponse>, String> {
+    let monitor = state.system_info_monitor_arc();
+    let state_ref = state.inner();
+    Ok(
+        with_safe_handler_async("system_info", state_ref, move || async move {
+            let result = tauri::async_runtime::spawn_blocking(move || monitor.get_info())
+                .await
+                .map_err(|error| {
+                    HandlerError::internal(format!("system_info task failed: {error}"))
+                })?;
+            result.map_err(HandlerError::internal)
+        })
+        .await,
+    )
 }
 
 #[cfg(test)]
@@ -24,12 +39,9 @@ mod tests {
     use crate::ipc::result::codes;
     use crate::monitoring::cpu_info::{CpuInfoMonitor, WindowsCpuInfoSource};
     use crate::monitoring::system_info::{SystemInfoMonitor, SystemInfoSource};
-    use crate::util::logger::{LogLevel, Logger};
+    use crate::util::test_support;
     use std::fs;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     struct FakeSystemSource {
         result: Result<SystemInfoResponse, String>,
@@ -42,12 +54,7 @@ mod tests {
     }
 
     fn test_state(result: Result<SystemInfoResponse, String>) -> (AppState, std::path::PathBuf) {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "systemdeck-system-info-test-{}-{id}/systemdeck.log",
-            std::process::id()
-        ));
-        let logger = Arc::new(Logger::new(&path, LogLevel::Debug));
+        let (logger, path) = test_support::temp_logger("system-info-ipc-test");
         let system = Arc::new(SystemInfoMonitor::new(Arc::new(FakeSystemSource {
             result,
         })));

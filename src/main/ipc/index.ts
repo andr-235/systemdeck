@@ -96,7 +96,11 @@ export function createReportRendererErrorHandler(): (
     IPC_CHANNELS.reportRendererError,
     async (request) => {
       const logger = getLogger('renderer');
-      if (!request || typeof request.message !== 'string' || request.scope !== 'renderer') {
+      if (
+        !request ||
+        typeof request.message !== 'string' ||
+        (request.scope !== 'renderer' && request.scope !== 'preload')
+      ) {
         throw new Error('Invalid reportRendererError payload');
       }
       logger.error(`renderer error [${request.scope}]: ${request.message}`, {

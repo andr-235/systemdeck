@@ -1,7 +1,8 @@
 use tauri::State;
 
 use crate::ipc::result::IpcResult;
-use crate::ipc::wrapper::{AppState, HandlerError, with_safe_handler};
+use crate::ipc::state::AppState;
+use crate::ipc::wrapper::{HandlerError, with_safe_handler, with_safe_handler_async};
 use crate::monitoring::cpu_info::CpuInfoResponse;
 
 pub fn handle_cpu_info(state: &AppState) -> IpcResult<CpuInfoResponse> {
@@ -14,8 +15,20 @@ pub fn handle_cpu_info(state: &AppState) -> IpcResult<CpuInfoResponse> {
 }
 
 #[tauri::command]
-pub fn cpu_info(state: State<'_, AppState>) -> IpcResult<CpuInfoResponse> {
-    handle_cpu_info(state.inner())
+pub async fn cpu_info(state: State<'_, AppState>) -> Result<IpcResult<CpuInfoResponse>, String> {
+    let monitor = state.cpu_info_monitor_arc();
+    let state_ref = state.inner();
+    Ok(
+        with_safe_handler_async("cpu_info", state_ref, move || async move {
+            let result = tauri::async_runtime::spawn_blocking(move || monitor.get_info())
+                .await
+                .map_err(|error| {
+                    HandlerError::internal(format!("cpu_info task failed: {error}"))
+                })?;
+            result.map_err(HandlerError::internal)
+        })
+        .await,
+    )
 }
 
 #[cfg(test)]
@@ -24,12 +37,9 @@ mod tests {
     use crate::ipc::result::codes;
     use crate::monitoring::cpu_info::{CpuInfoMonitor, CpuInfoSource};
     use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
-    use crate::util::logger::{LogLevel, Logger};
+    use crate::util::test_support;
     use std::fs;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     struct FakeCpuSource {
         result: Result<CpuInfoResponse, String>,
@@ -42,13 +52,10 @@ mod tests {
     }
 
     fn test_state(result: Result<CpuInfoResponse, String>) -> (AppState, std::path::PathBuf) {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "systemdeck-cpu-info-test-{}-{id}/systemdeck.log",
-            std::process::id()
-        ));
-        let logger = Arc::new(Logger::new(&path, LogLevel::Debug));
-        let system = Arc::new(SystemInfoMonitor::new(Arc::new(WindowsSystemInfoSource)));
+        let (logger, path) = test_support::temp_logger("cpu-info-ipc-test");
+        let system = Arc::new(SystemInfoMonitor::new(Arc::new(
+            WindowsSystemInfoSource::new(Arc::clone(&logger)),
+        )));
         let cpu = Arc::new(CpuInfoMonitor::new(Arc::new(FakeCpuSource { result })));
         (AppState::with_monitors(logger, system, cpu), path)
     }

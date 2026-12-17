@@ -44,6 +44,28 @@ import type {
   SystemInfoResponse,
 } from '@shared/ipc';
 
+function errorDetails(error: unknown): { message: string; stack?: string } {
+  if (error instanceof Error) {
+    const details: { message: string; stack?: string } = { message: error.message };
+    if (typeof error.stack === 'string') details.stack = error.stack;
+    return details;
+  }
+  return { message: String(error) };
+}
+
+function reportAdapterFailure(message: string, error: unknown): void {
+  const details = errorDetails(error);
+  const request: ReportRendererErrorRequest = {
+    scope: 'renderer',
+    message: `${message}: ${details.message}`,
+  };
+  if (details.stack !== undefined) {
+    request.stack = `${message}\n${details.stack}`;
+  }
+  // Raw invoke avoids recursion through invokeCommand; a failed report is ignored.
+  void invoke<void>(IPC_CHANNELS.reportRendererError, { request }).catch(() => {});
+}
+
 async function invokeCommand<T>(
   command: IpcChannel,
   args?: Record<string, unknown>
@@ -55,6 +77,7 @@ async function invokeCommand<T>(
     return await invoke<IpcResult<T>>(command, args);
   } catch (error) {
     console.error(`[applicationApi] invoke failed: ${command}`, error);
+    reportAdapterFailure(`invoke failed: ${command}`, error);
     return {
       ok: false,
       error: { code: IPC_ERROR_CODES.INTERNAL, message: 'Internal error' },
@@ -80,6 +103,7 @@ function subscribePush<TPayload>(
     })
     .catch((error: unknown) => {
       console.error(`[applicationApi] listen failed: ${channel}`, error);
+      reportAdapterFailure(`listen failed: ${channel}`, error);
     });
   return () => {
     if (disposed) return;

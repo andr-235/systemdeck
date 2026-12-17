@@ -1,5 +1,5 @@
 use std::mem::size_of;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::Serialize;
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -12,6 +12,8 @@ use windows::Win32::System::SystemInformation::{
     RelationProcessorCore, SYSTEM_INFO,
 };
 use windows::core::{PCWSTR, w};
+
+use crate::monitoring::cache::CachedSource;
 
 const HEADER_SIZE: usize = size_of::<u32>() + size_of::<u32>();
 
@@ -30,28 +32,19 @@ pub trait CpuInfoSource: Send + Sync {
 
 pub struct CpuInfoMonitor {
     source: Arc<dyn CpuInfoSource>,
-    cache: Mutex<Option<CpuInfoResponse>>,
+    cache: CachedSource<CpuInfoResponse>,
 }
 
 impl CpuInfoMonitor {
     pub fn new(source: Arc<dyn CpuInfoSource>) -> Self {
         Self {
             source,
-            cache: Mutex::new(None),
+            cache: CachedSource::new(),
         }
     }
 
     pub fn get_info(&self) -> Result<CpuInfoResponse, String> {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.as_ref() {
-            return Ok(cached.clone());
-        }
-        let info = self.source.fetch()?;
-        *cache = Some(info.clone());
-        Ok(info)
+        self.cache.get_or_fetch(|| self.source.fetch())
     }
 }
 

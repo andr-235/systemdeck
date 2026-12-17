@@ -6,7 +6,7 @@ import reactHooksPlugin from 'eslint-plugin-react-hooks';
 export default tseslint.config(
   {
     ignores: [
-      '.github/**',
+      '.github/modernize/**',
       'out/**',
       'dist/**',
       'coverage/**',
@@ -116,6 +116,22 @@ export default tseslint.config(
             {
               group: ['@tauri-apps/*'],
               message: 'Shared must not import @tauri-apps/*. Keep Shared runtime-free.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/main/**/*.{ts,tsx}', 'src/preload/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@tauri-apps/*'],
+              message: 'Legacy Electron layers must not import @tauri-apps/*.',
             },
           ],
         },

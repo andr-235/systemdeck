@@ -79,11 +79,12 @@ impl Logger {
         if level < self.level {
             return;
         }
+        let redacted_msg = redact_text(msg);
         let entry = LogEntry {
             ts: format_timestamp(SystemTime::now()),
             level: level.as_str(),
             scope,
-            msg,
+            msg: &redacted_msg,
             meta: meta.map(redact),
         };
         let Ok(mut line) = serde_json::to_string(&entry) else {
@@ -226,60 +227,197 @@ pub fn redact(value: &Value) -> Value {
             }
             Value::Object(out)
         }
+        Value::String(text) => Value::String(redact_text(text)),
         other => other.clone(),
     }
 }
 
 fn is_sensitive_key(key: &str) -> bool {
-    let mut tokens: Vec<String> = Vec::new();
+    let lower = key.to_ascii_lowercase();
+    if ["password", "token", "secret", "credential"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        return true;
+    }
+    if lower.contains("auth") && !lower.contains("author") {
+        return true;
+    }
+    contains_key_token(key)
+}
+
+fn contains_key_token(key: &str) -> bool {
     let mut current = String::new();
     let mut previous_lowercase = false;
     for ch in key.chars() {
         if ch == '_' || ch == '-' {
-            if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
+            if current.eq_ignore_ascii_case("key") {
+                return true;
             }
+            current.clear();
             previous_lowercase = false;
             continue;
         }
         if ch.is_uppercase() && previous_lowercase && !current.is_empty() {
-            tokens.push(std::mem::take(&mut current));
+            if current.eq_ignore_ascii_case("key") {
+                return true;
+            }
+            current.clear();
         }
         current.push(ch);
         previous_lowercase = ch.is_lowercase();
     }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
+    current.eq_ignore_ascii_case("key")
+}
 
-    for token in &tokens {
-        let lower = token.to_ascii_lowercase();
-        if lower == "key" {
-            return true;
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+}
+
+fn skip_ascii_whitespace(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+    index
+}
+
+fn find_quoted_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'"' => return Some(index + 1),
+            _ => index += 1,
         }
-        if matches!(
-            lower.as_str(),
-            "password" | "token" | "secret" | "auth" | "credential" | "credentials"
-        ) {
-            return true;
-        }
-        if lower.contains("password")
-            || lower.contains("token")
-            || lower.contains("secret")
-            || lower.contains("credential")
+    }
+    None
+}
+
+fn push_replacement(out: &mut String, prefix: &str, suffix: &str) {
+    out.push_str(prefix);
+    out.push_str("[REDACTED]");
+    out.push_str(suffix);
+}
+
+fn redact_quoted_pair(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
+    let bytes = text.as_bytes();
+    let key = &text[start + 1..end - 1];
+    if !is_sensitive_key(key) {
+        return None;
+    }
+    let colon = skip_ascii_whitespace(bytes, end);
+    if bytes.get(colon) != Some(&b':') {
+        return None;
+    }
+    let value_start = skip_ascii_whitespace(bytes, colon + 1);
+    if value_start >= bytes.len() {
+        return None;
+    }
+    let mut out = String::new();
+    if bytes[value_start] == b'"' {
+        let value_end = find_quoted_end(bytes, value_start)?;
+        out.push_str(&text[start..value_start + 1]);
+        push_replacement(&mut out, "", "\"");
+        Some((value_end, out))
+    } else {
+        let mut value_end = value_start;
+        while value_end < bytes.len()
+            && !matches!(
+                bytes[value_end],
+                b',' | b'}' | b']' | b'\n' | b'\r' | b' ' | b'\t'
+            )
         {
-            return true;
+            value_end += 1;
         }
+        if value_end == value_start {
+            return None;
+        }
+        out.push_str(&text[start..value_start]);
+        push_replacement(&mut out, "", "");
+        Some((value_end, out))
     }
+}
 
-    let lower_key = key.to_ascii_lowercase();
-    if ["password", "token", "secret", "credential", "credentials"]
-        .iter()
-        .any(|word| lower_key.contains(word))
-    {
-        return true;
+fn redact_bare_pair(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
+    let bytes = text.as_bytes();
+    let token = &text[start..end];
+    if !is_sensitive_key(token) {
+        return None;
     }
-    lower_key.contains("auth") && !lower_key.contains("author")
+    let separator = skip_ascii_whitespace(bytes, end);
+    if !matches!(bytes.get(separator), Some(b'=') | Some(b':')) {
+        return None;
+    }
+    let value_start = skip_ascii_whitespace(bytes, separator + 1);
+    if value_start >= bytes.len() {
+        return None;
+    }
+    let mut out = String::new();
+    if bytes[value_start] == b'"' {
+        let value_end = find_quoted_end(bytes, value_start)?;
+        out.push_str(&text[start..value_start + 1]);
+        push_replacement(&mut out, "", "\"");
+        Some((value_end, out))
+    } else {
+        let mut value_end = value_start;
+        while value_end < bytes.len()
+            && !matches!(
+                bytes[value_end],
+                b' ' | b'\t' | b'\n' | b'\r' | b',' | b';' | b'}' | b']' | b'&' | b')'
+            )
+        {
+            value_end += 1;
+        }
+        if value_end == value_start {
+            return None;
+        }
+        out.push_str(&text[start..value_start]);
+        push_replacement(&mut out, "", "");
+        Some((value_end, out))
+    }
+}
+
+/// Redacts key-value pairs inside free-form strings (`"password":"x"`,
+/// `token=...`) so renderer messages and stacks cannot bypass Log Redaction.
+pub fn redact_text(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'"'
+            && let Some(end) = find_quoted_end(bytes, index)
+        {
+            if let Some((next, replacement)) = redact_quoted_pair(text, index, end) {
+                out.push_str(&replacement);
+                index = next;
+            } else {
+                out.push_str(&text[index..end]);
+                index = end;
+            }
+            continue;
+        }
+        if is_word_byte(byte) && (index == 0 || !is_word_byte(bytes[index - 1])) {
+            let mut end = index;
+            while end < bytes.len() && is_word_byte(bytes[end]) {
+                end += 1;
+            }
+            if let Some((next, replacement)) = redact_bare_pair(text, index, end) {
+                out.push_str(&replacement);
+                index = next;
+                continue;
+            }
+            out.push_str(&text[index..end]);
+            index = end;
+            continue;
+        }
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
 }
 
 pub fn format_timestamp(time: SystemTime) -> String {
@@ -317,17 +455,11 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::util::test_support;
     use std::time::Duration;
 
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
     fn temp_log_path() -> PathBuf {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "systemdeck-log-test-{}-{id}/systemdeck.log",
-            std::process::id()
-        ))
+        test_support::temp_log_path("log-test")
     }
 
     fn read_last_entry(path: &Path) -> Value {
@@ -391,6 +523,7 @@ mod tests {
         assert_eq!(redacted["username"], "alice");
         assert_eq!(redacted["author"], "bob");
         assert_eq!(redacted["auth"], "[REDACTED]");
+        assert!(!is_sensitive_key("monkey"));
     }
 
     #[test]
@@ -408,6 +541,46 @@ mod tests {
         assert_eq!(entry["meta"]["username"], "alice");
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn redacts_sensitive_pairs_in_messages_and_meta_strings() {
+        let path = temp_log_path();
+        let logger = Logger::new(&path, LogLevel::Debug);
+        logger.error(
+            "renderer",
+            "boom token=abc author=bob",
+            Some(&serde_json::json!({
+                "stack": r#"{"password":"visible-text","safe":"ok"}"#,
+            })),
+        );
+
+        let entry = read_last_entry(&path);
+        assert_eq!(entry["msg"], "boom token=[REDACTED] author=bob");
+        assert_eq!(
+            entry["meta"]["stack"],
+            r#"{"password":"[REDACTED]","safe":"ok"}"#
+        );
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn redacts_only_key_value_pairs_in_text() {
+        assert_eq!(
+            redact_text(r#"{"password":"visible-text"}"#),
+            r#"{"password":"[REDACTED]"}"#
+        );
+        assert_eq!(
+            redact_text("token=abc&user=alice"),
+            "token=[REDACTED]&user=alice"
+        );
+        assert_eq!(redact_text("password: hunter2"), "password: [REDACTED]");
+        assert_eq!(
+            redact_text("author=alice monkey=1"),
+            "author=alice monkey=1"
+        );
+        assert_eq!(redact_text("plain text"), "plain text");
     }
 
     #[test]

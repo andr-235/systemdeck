@@ -168,6 +168,19 @@ for (const layer of [MAIN_DIR, RENDERER_DIR, SHARED_DIR]) {
   }
 }
 
+for (const layer of [MAIN_DIR, PRELOAD_DIR]) {
+  for (const file of collectFiles(layer)) {
+    const text = readFileSync(file, 'utf8');
+    const rel = relative(ROOT, file).replaceAll('\\', '/');
+    for (const specifier of readImportSpecifiers(text)) {
+      if (isForbiddenPackage(specifier, ['@tauri-apps/*'])) {
+        fail(`${rel}: legacy Electron layer must not import Tauri ('${specifier}')`);
+        errors++;
+      }
+    }
+  }
+}
+
 // 5. Rust: ipc/ is the only place for #[tauri::command]; pure modules do not depend on tauri.
 const rustFiles = collectFiles(TAURI_SRC_DIR, ['.rs']);
 if (rustFiles.length === 0) {

@@ -11,16 +11,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 
-function windowRecord(): Record<string, unknown> {
-  return window as unknown as Record<string, unknown>;
-}
-
 function setTauriRuntime(present: boolean): void {
   if (present) {
-    windowRecord().__TAURI_INTERNALS__ = {};
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
   } else {
-    delete windowRecord().__TAURI_INTERNALS__;
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
   }
+}
+
+function listenCallback<T>(index: number): (event: { payload: T }) => void {
+  return mocks.listen.mock.calls[index][1];
 }
 
 async function loadAdapter(): Promise<AppAPI> {
@@ -33,14 +37,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.invoke.mockResolvedValue({ ok: true, data: undefined });
   mocks.listen.mockResolvedValue(() => {});
-  delete windowRecord().__TAURI_INTERNALS__;
-  delete windowRecord().api;
+  Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+  Reflect.deleteProperty(window, 'api');
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  delete windowRecord().__TAURI_INTERNALS__;
-  delete windowRecord().api;
+  Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+  Reflect.deleteProperty(window, 'api');
 });
 
 describe('Application API Adapter', () => {
@@ -114,7 +118,7 @@ describe('Application API Adapter', () => {
     await expect(api.ping({ version: 'sd-026' })).resolves.toEqual(envelope);
   });
 
-  it('normalizes unexpected invoke rejections to INTERNAL without leaking details', async () => {
+  it('normalizes unexpected invoke rejections to INTERNAL and reports to Application Log', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.invoke.mockRejectedValueOnce('secret reject stack');
     setTauriRuntime(true);
@@ -128,6 +132,31 @@ describe('Application API Adapter', () => {
     });
     expect(JSON.stringify(result)).not.toContain('secret');
     expect(consoleError).toHaveBeenCalled();
+    const reportCall = mocks.invoke.mock.calls.find(
+      ([command]) => command === IPC_CHANNELS.reportRendererError
+    );
+    if (reportCall === undefined) throw new Error('reportRendererError was not invoked');
+    expect(reportCall[1].request.scope).toBe('renderer');
+    expect(reportCall[1].request.message).toContain('invoke failed: ping');
+  });
+
+  it('reports listen rejections to Application Log', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.listen.mockRejectedValueOnce(new Error('listen failed detail'));
+    setTauriRuntime(true);
+    const api = await loadAdapter();
+
+    const unsubscribe = api.onLiveSnapshot(() => {});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(consoleError).toHaveBeenCalled();
+    const reportCall = mocks.invoke.mock.calls.find(
+      ([command]) => command === IPC_CHANNELS.reportRendererError
+    );
+    if (reportCall === undefined) throw new Error('reportRendererError was not invoked');
+    expect(reportCall[1].request.message).toContain('listen failed');
+    unsubscribe();
   });
 
   it('subscribes all push channels through Tauri listen', async () => {
@@ -155,9 +184,7 @@ describe('Application API Adapter', () => {
 
     const received: ScanProgressEvent[] = [];
     const unsubscribe = api.storage.onScanProgress((event) => received.push(event));
-    const handler = mocks.listen.mock.calls[0][1] as (event: {
-      payload: ScanProgressEvent;
-    }) => void;
+    const handler = listenCallback<ScanProgressEvent>(0);
     const progress: ScanProgressEvent = { status: 'cancelled', volumeId: 'C:' };
 
     await Promise.resolve();
@@ -184,9 +211,7 @@ describe('Application API Adapter', () => {
 
     const received: CleanupProgressEvent[] = [];
     const unsubscribe = api.cleaner.onProgress((event) => received.push(event));
-    const handler = mocks.listen.mock.calls[0][1] as (event: {
-      payload: CleanupProgressEvent;
-    }) => void;
+    const handler = listenCallback<CleanupProgressEvent>(0);
     const unlisten = vi.fn();
 
     unsubscribe();
@@ -209,12 +234,16 @@ describe('Application API Adapter', () => {
 
   it('keeps existing window.api when Tauri runtime is absent', async () => {
     const existing = { marker: 'legacy-preload' };
-    windowRecord().api = existing;
+    Object.defineProperty(window, 'api', {
+      value: existing,
+      configurable: true,
+      writable: true,
+    });
 
     vi.resetModules();
     await import('./applicationApi');
 
-    expect(windowRecord().api).toBe(existing);
+    expect(Reflect.get(window, 'api')).toBe(existing);
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
@@ -222,6 +251,6 @@ describe('Application API Adapter', () => {
     vi.resetModules();
     await import('./applicationApi');
 
-    expect(windowRecord().api).toBeUndefined();
+    expect(Reflect.get(window, 'api')).toBeUndefined();
   });
 });

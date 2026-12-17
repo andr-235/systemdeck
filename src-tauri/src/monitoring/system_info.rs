@@ -8,6 +8,9 @@ use windows::Win32::System::SystemInformation::{
 use windows::core::PWSTR;
 use wmi::WMIConnection;
 
+use crate::monitoring::cache::CachedSource;
+use crate::util::logger::Logger;
+
 pub const WMI_TIMEOUT: Duration = Duration::from_secs(5);
 const COMPUTER_NAME_BUFFER_LEN: usize = 256;
 
@@ -33,61 +36,120 @@ pub trait SystemInfoSource: Send + Sync {
 
 pub struct SystemInfoMonitor {
     source: Arc<dyn SystemInfoSource>,
-    cache: Mutex<Option<SystemInfoResponse>>,
+    cache: CachedSource<SystemInfoResponse>,
 }
 
 impl SystemInfoMonitor {
     pub fn new(source: Arc<dyn SystemInfoSource>) -> Self {
         Self {
             source,
-            cache: Mutex::new(None),
+            cache: CachedSource::new(),
         }
     }
 
     pub fn get_info(&self) -> Result<SystemInfoResponse, String> {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(cached) = cache.as_ref() {
-            return Ok(cached.clone());
-        }
-        let info = self.source.fetch()?;
-        *cache = Some(info.clone());
-        Ok(info)
+        self.cache.get_or_fetch(|| self.source.fetch())
     }
 }
 
-pub struct WindowsSystemInfoSource;
+type WmiJob = mpsc::Sender<Result<SystemInfoResponse, String>>;
+
+struct WmiWorker {
+    sender: Mutex<Option<mpsc::Sender<WmiJob>>>,
+}
+
+impl WmiWorker {
+    fn new() -> Self {
+        Self {
+            sender: Mutex::new(None),
+        }
+    }
+
+    fn sender(&self) -> Result<mpsc::Sender<WmiJob>, String> {
+        let mut sender = self
+            .sender
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = sender.as_ref() {
+            return Ok(existing.clone());
+        }
+        let (job_sender, job_receiver) = mpsc::channel::<WmiJob>();
+        std::thread::Builder::new()
+            .name("wmi-worker".to_owned())
+            .spawn(move || wmi_worker_loop(job_receiver))
+            .map_err(|error| format!("spawn WMI worker: {error}"))?;
+        *sender = Some(job_sender.clone());
+        Ok(job_sender)
+    }
+}
+
+fn wmi_worker_loop(receiver: mpsc::Receiver<WmiJob>) {
+    // WMIConnection stays on this thread; a hung COM call blocks only this worker.
+    let mut connection: Option<Result<WMIConnection, String>> = None;
+    while let Ok(reply) = receiver.recv() {
+        let result = match connection.get_or_insert_with(|| {
+            WMIConnection::new().map_err(|error| format!("WMI connection failed: {error}"))
+        }) {
+            Ok(connection) => fetch_windows_system_info(connection),
+            Err(error) => Err(error.clone()),
+        };
+        let _ = reply.send(result);
+    }
+}
+
+pub struct WindowsSystemInfoSource {
+    worker: WmiWorker,
+    logger: Arc<Logger>,
+}
+
+impl WindowsSystemInfoSource {
+    pub fn new(logger: Arc<Logger>) -> Self {
+        Self {
+            worker: WmiWorker::new(),
+            logger,
+        }
+    }
+}
 
 impl SystemInfoSource for WindowsSystemInfoSource {
     fn fetch(&self) -> Result<SystemInfoResponse, String> {
-        run_with_timeout(WMI_TIMEOUT, fetch_windows_system_info)
+        let sender = self.worker.sender()?;
+        let (reply_sender, reply_receiver) = mpsc::channel();
+        sender
+            .send(reply_sender)
+            .map_err(|_| "WMI worker unavailable".to_owned())?;
+        wait_for_wmi_reply(reply_receiver, WMI_TIMEOUT, &self.logger)
     }
 }
 
-fn run_with_timeout<T, F>(timeout: Duration, work: F) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-    let (sender, receiver) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("wmi-system-info".to_owned())
-        .spawn(move || {
-            let _ = sender.send(work());
-        })
-        .map_err(|error| format!("spawn WMI system info thread: {error}"))?;
+fn wait_for_wmi_reply(
+    receiver: mpsc::Receiver<Result<SystemInfoResponse, String>>,
+    timeout: Duration,
+    logger: &Logger,
+) -> Result<SystemInfoResponse, String> {
     match receiver.recv_timeout(timeout) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
-            "WMI system info timed out after {} ms",
-            timeout.as_millis()
-        )),
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err("WMI system info worker disconnected".to_owned())
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            logger.error(
+                "wmi",
+                "WMI system info timed out",
+                Some(&serde_json::json!({ "timeoutMs": timeout.as_millis() as u64 })),
+            );
+            Ok(unavailable_system_info())
         }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("WMI worker disconnected".to_owned()),
     }
+}
+
+fn unavailable_system_info() -> SystemInfoResponse {
+    build_system_info(
+        None,
+        None,
+        None,
+        read_hostname().unwrap_or_default(),
+        unsafe { GetTickCount64() } / 1000,
+        map_arch(std::env::consts::ARCH),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,9 +175,7 @@ struct BaseBoardRow {
     product: Option<String>,
 }
 
-fn fetch_windows_system_info() -> Result<SystemInfoResponse, String> {
-    let connection =
-        WMIConnection::new().map_err(|error| format!("WMI connection failed: {error}"))?;
+fn fetch_windows_system_info(connection: &WMIConnection) -> Result<SystemInfoResponse, String> {
     let os_rows: Vec<OperatingSystemRow> = connection
         .raw_query(
             "SELECT Caption, Version, BuildNumber, TotalVisibleMemorySize \
@@ -214,6 +274,8 @@ pub fn map_arch(arch: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::test_support;
+    use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct FakeSource {
@@ -337,17 +399,27 @@ mod tests {
     }
 
     #[test]
-    fn run_with_timeout_returns_error_on_timeout() {
-        let result = run_with_timeout(Duration::from_millis(10), || {
-            std::thread::sleep(Duration::from_millis(120));
-            Ok(1u8)
-        });
-        assert!(result.unwrap_err().contains("timed out"));
+    fn wmi_timeout_returns_unavailable_value_and_logs() {
+        let (logger, path) = test_support::temp_logger("system-info-timeout-test");
+        let (sender, receiver) = mpsc::channel();
+        let info = wait_for_wmi_reply(receiver, Duration::from_millis(10), &logger).unwrap();
+        assert_eq!(info.os_name, "Windows");
+        assert_eq!(info.os_version, "");
+        assert_eq!(info.manufacturer, None);
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("WMI system info timed out"));
+        assert!(log.contains("timeoutMs"));
+        drop(sender);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn run_with_timeout_returns_worker_result() {
-        let result = run_with_timeout(Duration::from_secs(5), || Ok(7u8)).unwrap();
-        assert_eq!(result, 7);
+    fn wmi_disconnect_returns_error() {
+        let (logger, path) = test_support::temp_logger("system-info-disconnect-test");
+        let (sender, receiver) = mpsc::channel();
+        drop(sender);
+        let error = wait_for_wmi_reply(receiver, Duration::from_millis(10), &logger).unwrap_err();
+        assert!(error.contains("disconnected"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

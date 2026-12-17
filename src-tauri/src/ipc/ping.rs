@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tauri::State;
 
+use crate::ipc::request::parse_request;
 use crate::ipc::result::IpcResult;
-use crate::ipc::wrapper::{AppState, with_safe_handler};
+use crate::ipc::state::AppState;
+use crate::ipc::wrapper::{HandlerError, with_safe_handler};
 
 pub const SHARED_CONTRACT_VERSION: &str = "sd-026";
+const INVALID_PING_MESSAGE: &str = "Invalid ping payload";
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct PingRequest {
@@ -36,30 +39,30 @@ pub fn handle_ping(request: PingRequest, state: &AppState) -> PingResponse {
     }
 }
 
+pub fn handle_ping_request(
+    request: Option<Value>,
+    state: &AppState,
+) -> Result<PingResponse, HandlerError> {
+    let value = request.ok_or_else(|| HandlerError::validation(INVALID_PING_MESSAGE))?;
+    let parsed: PingRequest = parse_request(value, INVALID_PING_MESSAGE)?;
+    Ok(handle_ping(parsed, state))
+}
+
 #[tauri::command]
-pub fn ping(state: State<'_, AppState>, request: PingRequest) -> IpcResult<PingResponse> {
+pub fn ping(state: State<'_, AppState>, request: Option<Value>) -> IpcResult<PingResponse> {
     let state = state.inner();
-    with_safe_handler("ping", state, || Ok(handle_ping(request, state)))
+    with_safe_handler("ping", state, || handle_ping_request(request, state))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::result::ok;
-    use crate::util::logger::{LogLevel, Logger};
+    use crate::ipc::result::{codes, ok};
+    use crate::util::test_support;
     use std::fs;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     fn test_state() -> (AppState, std::path::PathBuf) {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "systemdeck-ping-test-{}-{id}/systemdeck.log",
-            std::process::id()
-        ));
-        let logger = Arc::new(Logger::new(&path, LogLevel::Debug));
+        let (logger, path) = test_support::temp_logger("ping-test");
         (AppState::new(logger), path)
     }
 
@@ -108,6 +111,30 @@ mod tests {
         );
         assert_eq!(response.version, "sd-026");
         assert!(!response.matched);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn malformed_ping_returns_validation_failed() {
+        let (state, path) = test_state();
+        let payloads = [
+            None,
+            Some(json!("boom")),
+            Some(json!(["sd-026"])),
+            Some(json!({})),
+            Some(json!({ "version": 42 })),
+            Some(json!({ "version": null })),
+        ];
+        for payload in payloads {
+            let result = with_safe_handler("ping", &state, || handle_ping_request(payload, &state));
+            assert_eq!(
+                serde_json::to_string(&result).unwrap(),
+                format!(
+                    r#"{{"ok":false,"error":{{"code":"{}","message":"Invalid ping payload"}}}}"#,
+                    codes::VALIDATION_FAILED
+                )
+            );
+        }
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

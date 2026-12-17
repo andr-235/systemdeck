@@ -11,7 +11,8 @@ export type PingResponse = {
 };
 
 export type ReportRendererErrorRequest = {
-  scope: 'renderer';
+  /** scope: 'renderer' для Tauri Adapter; 'preload' — legacy Electron до удаления слоя. */
+  scope: 'renderer' | 'preload';
   message: string;
   stack?: string;
   componentStack?: string;

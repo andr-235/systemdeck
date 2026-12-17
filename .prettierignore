@@ -5,6 +5,7 @@ coverage
 package-lock.json
 .agents
 .github/modernize
+src-tauri/src/ipc/smoke_probe.js.inc
 src-tauri/target
 src-tauri/gen
 src-tauri/icons

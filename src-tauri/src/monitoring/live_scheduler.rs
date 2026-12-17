@@ -1,9 +1,6 @@
-use serde_json::Value;
-
 pub const MIN_INTERVAL_MS: u64 = 500;
 pub const MAX_INTERVAL_MS: u64 = 5000;
 pub const DEFAULT_INTERVAL_MS: u64 = 1000;
-pub const INVALID_SUBSCRIBE_MESSAGE: &str = "Invalid liveSubscribe payload";
 
 pub fn clamp_interval_ms(value: f64) -> u64 {
     if !value.is_finite() {
@@ -12,29 +9,6 @@ pub fn clamp_interval_ms(value: f64) -> u64 {
     value
         .round()
         .clamp(MIN_INTERVAL_MS as f64, MAX_INTERVAL_MS as f64) as u64
-}
-
-pub fn parse_subscribe_interval_ms(request: Option<&Value>) -> Result<u64, &'static str> {
-    let Some(value) = request else {
-        return Ok(DEFAULT_INTERVAL_MS);
-    };
-    if value.is_null() {
-        return Ok(DEFAULT_INTERVAL_MS);
-    }
-    let Some(object) = value.as_object() else {
-        return Err(INVALID_SUBSCRIBE_MESSAGE);
-    };
-    match object.get("intervalMs") {
-        None => Ok(DEFAULT_INTERVAL_MS),
-        Some(Value::Number(number)) => {
-            let value = number.as_f64().ok_or(INVALID_SUBSCRIBE_MESSAGE)?;
-            if !value.is_finite() {
-                return Err(INVALID_SUBSCRIBE_MESSAGE);
-            }
-            Ok(clamp_interval_ms(value))
-        }
-        Some(_) => Err(INVALID_SUBSCRIBE_MESSAGE),
-    }
 }
 
 pub fn should_emit(visible: bool, subscribed: bool) -> bool {
@@ -155,7 +129,6 @@ impl Default for LiveScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn clamps_and_rounds_interval_like_electron() {
@@ -166,29 +139,6 @@ mod tests {
         assert_eq!(clamp_interval_ms(f64::NAN), DEFAULT_INTERVAL_MS);
         assert_eq!(clamp_interval_ms(f64::INFINITY), DEFAULT_INTERVAL_MS);
         assert_eq!(clamp_interval_ms(f64::NEG_INFINITY), DEFAULT_INTERVAL_MS);
-    }
-
-    #[test]
-    fn parses_subscribe_request_and_rejects_wrong_types() {
-        assert_eq!(parse_subscribe_interval_ms(None), Ok(1000));
-        assert_eq!(parse_subscribe_interval_ms(Some(&Value::Null)), Ok(1000));
-        assert_eq!(parse_subscribe_interval_ms(Some(&json!({}))), Ok(1000));
-        assert_eq!(
-            parse_subscribe_interval_ms(Some(&json!({ "intervalMs": 100 }))),
-            Ok(500)
-        );
-        assert_eq!(
-            parse_subscribe_interval_ms(Some(&json!({ "intervalMs": 10000 }))),
-            Ok(5000)
-        );
-        assert_eq!(
-            parse_subscribe_interval_ms(Some(&json!({ "intervalMs": 1234.6 }))),
-            Ok(1235)
-        );
-        assert!(parse_subscribe_interval_ms(Some(&json!({ "intervalMs": "500" }))).is_err());
-        assert!(parse_subscribe_interval_ms(Some(&json!({ "intervalMs": null }))).is_err());
-        assert!(parse_subscribe_interval_ms(Some(&json!("bad"))).is_err());
-        assert!(parse_subscribe_interval_ms(Some(&json!([500]))).is_err());
     }
 
     #[test]

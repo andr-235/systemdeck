@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod collector;
 pub mod cpu;
 pub mod cpu_info;

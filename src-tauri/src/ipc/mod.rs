@@ -1,9 +1,13 @@
 pub mod cpu_info;
 pub mod live;
 pub mod ping;
+pub mod rate_limit;
 pub mod report;
+pub mod request;
 pub mod result;
+#[cfg(debug_assertions)]
 pub mod smoke;
+pub mod state;
 pub mod system_info;
 pub mod wrapper;
 
