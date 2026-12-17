@@ -7,7 +7,7 @@ use crate::ipc::result::IpcResult;
 use crate::ipc::state::AppState;
 use crate::ipc::wrapper::{HandlerError, with_safe_handler};
 
-pub const SHARED_CONTRACT_VERSION: &str = "sd-026";
+pub const SHARED_CONTRACT_VERSION: &str = "sd-027";
 const INVALID_PING_MESSAGE: &str = "Invalid ping payload";
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -68,18 +68,18 @@ mod tests {
 
     #[test]
     fn ping_request_and_response_mirror_shared_contract_json() {
-        let request: PingRequest = serde_json::from_str(r#"{"version":"sd-026"}"#).unwrap();
+        let request: PingRequest = serde_json::from_str(r#"{"version":"sd-027"}"#).unwrap();
         assert_eq!(
             request,
             PingRequest {
-                version: "sd-026".to_owned()
+                version: "sd-027".to_owned()
             }
         );
         let (state, path) = test_state();
         let response = handle_ping(request, &state);
         assert_eq!(
             serde_json::to_string(&ok(response)).unwrap(),
-            r#"{"ok":true,"data":{"version":"sd-026","matched":true}}"#
+            r#"{"ok":true,"data":{"version":"sd-027","matched":true}}"#
         );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -89,14 +89,14 @@ mod tests {
         let (state, path) = test_state();
         let response = handle_ping(
             PingRequest {
-                version: "sd-025".to_owned(),
+                version: "sd-026".to_owned(),
             },
             &state,
         );
         assert!(!response.matched);
         let log = fs::read_to_string(&path).unwrap();
         assert!(log.contains("contract drift detected"));
-        assert!(log.contains("sd-025"));
+        assert!(log.contains("sd-026"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -109,7 +109,7 @@ mod tests {
             },
             &state,
         );
-        assert_eq!(response.version, "sd-026");
+        assert_eq!(response.version, "sd-027");
         assert!(!response.matched);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -120,7 +120,7 @@ mod tests {
         let payloads = [
             None,
             Some(json!("boom")),
-            Some(json!(["sd-026"])),
+            Some(json!(["sd-027"])),
             Some(json!({})),
             Some(json!({ "version": 42 })),
             Some(json!({ "version": null })),

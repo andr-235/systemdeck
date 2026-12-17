@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn probe_script_contains_contract_version_and_expected_checks() {
         let script = smoke_probe_script();
-        assert!(script.contains("'sd-026'"));
+        assert!(script.contains("'sd-027'"));
         assert!(script.contains("'smoke_report'"));
         assert!(script.contains("startScan"));
         assert!(script.contains("getScanResult"));

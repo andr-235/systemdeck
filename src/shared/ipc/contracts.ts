@@ -242,7 +242,7 @@ export type ScanProgressEvent =
       inaccessibleDirectories: number;
       currentPath: string;
     }
-  | { status: 'complete'; volumeId: string; result: ScanResult }
+  | { status: 'complete'; volumeId: string; result?: ScanResult }
   | { status: 'cancelled'; volumeId: string }
   | { status: 'failed'; volumeId: string; message: string };
 
