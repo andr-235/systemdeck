@@ -2,6 +2,8 @@ pub mod cpu_info;
 pub mod gpu_info;
 pub mod live;
 pub mod ping;
+pub mod process_snapshot;
+pub mod process_terminate;
 pub mod rate_limit;
 pub mod report;
 pub mod request;

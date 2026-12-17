@@ -2,12 +2,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::ipc::rate_limit::{RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_MS, RateLimiter};
 use crate::monitoring::collector::LiveCollector;
-use crate::monitoring::cpu_info::{CpuInfoMonitor, WindowsCpuInfoSource};
+use crate::monitoring::cpu_info::{CpuInfoMonitor, WindowsCpuInfoSource, system_logical_cores};
 use crate::monitoring::gpu_info::{GpuInfoMonitor, WindowsGpuInfoSource};
 use crate::monitoring::pdh_worker::PdhWorker;
+use crate::monitoring::process_monitor::{ProcessMonitor, WindowsProcessSource};
 use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
 use crate::monitoring::temperature::{TemperatureMonitor, WindowsTemperatureSource};
 use crate::monitoring::wmi_worker::WmiWorker;
+use crate::system::process_termination::{ProcessTerminator, WindowsProcessBackend};
 use crate::util::logger::Logger;
 
 struct Monitors {
@@ -15,6 +17,8 @@ struct Monitors {
     cpu_info: Arc<CpuInfoMonitor>,
     gpu_info: Arc<GpuInfoMonitor>,
     temperature: Arc<TemperatureMonitor>,
+    process_monitor: Arc<ProcessMonitor>,
+    process_terminator: Arc<ProcessTerminator>,
 }
 
 pub struct AppState {
@@ -24,6 +28,8 @@ pub struct AppState {
     cpu_info_monitor: Arc<CpuInfoMonitor>,
     gpu_info_monitor: Arc<GpuInfoMonitor>,
     temperature_monitor: Arc<TemperatureMonitor>,
+    process_monitor: Arc<ProcessMonitor>,
+    process_terminator: Arc<ProcessTerminator>,
     pdh_worker: Arc<PdhWorker>,
 }
 
@@ -31,6 +37,7 @@ impl AppState {
     pub fn new(logger: Arc<Logger>) -> Self {
         let wmi_worker = Arc::new(WmiWorker::new());
         let (gpu_info, temperature) = Self::windows_gpu_monitors(&wmi_worker, &logger);
+        let (process_monitor, process_terminator) = Self::process_services(&wmi_worker, &logger);
         let monitors = Monitors {
             system_info: Arc::new(SystemInfoMonitor::new(Arc::new(
                 WindowsSystemInfoSource::new(wmi_worker, Arc::clone(&logger)),
@@ -38,6 +45,8 @@ impl AppState {
             cpu_info: Arc::new(CpuInfoMonitor::new(Arc::new(WindowsCpuInfoSource))),
             gpu_info,
             temperature,
+            process_monitor,
+            process_terminator,
         };
         Self::assemble(logger, monitors, Arc::new(PdhWorker::new()))
     }
@@ -49,11 +58,14 @@ impl AppState {
     ) -> Self {
         let wmi_worker = Arc::new(WmiWorker::new());
         let (gpu_info, temperature) = Self::windows_gpu_monitors(&wmi_worker, &logger);
+        let (process_monitor, process_terminator) = Self::process_services(&wmi_worker, &logger);
         let monitors = Monitors {
             system_info: system_info_monitor,
             cpu_info: cpu_info_monitor,
             gpu_info,
             temperature,
+            process_monitor,
+            process_terminator,
         };
         Self::assemble(logger, monitors, Arc::new(PdhWorker::new()))
     }
@@ -65,13 +77,22 @@ impl AppState {
         gpu_info_monitor: Arc<GpuInfoMonitor>,
         temperature_monitor: Arc<TemperatureMonitor>,
     ) -> Self {
+        let wmi_worker = Arc::new(WmiWorker::new());
+        let (process_monitor, process_terminator) = Self::process_services(&wmi_worker, &logger);
         let monitors = Monitors {
             system_info: system_info_monitor,
             cpu_info: cpu_info_monitor,
             gpu_info: gpu_info_monitor,
             temperature: temperature_monitor,
+            process_monitor,
+            process_terminator,
         };
         Self::assemble(logger, monitors, Arc::new(PdhWorker::new()))
+    }
+
+    pub fn with_process_terminator(mut self, terminator: Arc<ProcessTerminator>) -> Self {
+        self.process_terminator = terminator;
+        self
     }
 
     fn windows_gpu_monitors(
@@ -88,6 +109,24 @@ impl AppState {
         (gpu_info, temperature)
     }
 
+    fn process_services(
+        wmi_worker: &Arc<WmiWorker>,
+        logger: &Arc<Logger>,
+    ) -> (Arc<ProcessMonitor>, Arc<ProcessTerminator>) {
+        let monitor = Arc::new(ProcessMonitor::new(
+            Arc::new(WindowsProcessSource::new(
+                Arc::clone(wmi_worker),
+                Arc::clone(logger),
+            )),
+            system_logical_cores(),
+        ));
+        let terminator = Arc::new(ProcessTerminator::new(
+            Arc::new(WindowsProcessBackend::new(Arc::clone(wmi_worker))),
+            Arc::clone(logger),
+        ));
+        (monitor, terminator)
+    }
+
     fn assemble(logger: Arc<Logger>, monitors: Monitors, pdh_worker: Arc<PdhWorker>) -> Self {
         Self {
             logger,
@@ -99,6 +138,8 @@ impl AppState {
             cpu_info_monitor: monitors.cpu_info,
             gpu_info_monitor: monitors.gpu_info,
             temperature_monitor: monitors.temperature,
+            process_monitor: monitors.process_monitor,
+            process_terminator: monitors.process_terminator,
             pdh_worker,
         }
     }
@@ -137,6 +178,14 @@ impl AppState {
 
     pub fn temperature_monitor_arc(&self) -> Arc<TemperatureMonitor> {
         Arc::clone(&self.temperature_monitor)
+    }
+
+    pub fn process_monitor_arc(&self) -> Arc<ProcessMonitor> {
+        Arc::clone(&self.process_monitor)
+    }
+
+    pub fn process_terminator(&self) -> &ProcessTerminator {
+        &self.process_terminator
     }
 
     pub fn live_collector(&self) -> LiveCollector {

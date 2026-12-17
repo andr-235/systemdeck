@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::time::sleep;
 
+use crate::ipc::process_snapshot::ProcessRuntime;
 use crate::ipc::request::parse_request;
 use crate::ipc::result::IpcResult;
 use crate::ipc::state::AppState;
@@ -189,10 +190,12 @@ pub fn live_subscribe(
     app: AppHandle,
     state: State<'_, AppState>,
     runtime: State<'_, LiveRuntime>,
+    process_runtime: State<'_, ProcessRuntime>,
     request: Option<Value>,
 ) -> IpcResult<LiveSubscribeResponse> {
     let state = state.inner();
     let runtime_handle = runtime.inner().clone();
+    let process_handle = process_runtime.inner().clone();
     with_safe_handler("live_subscribe", state, || {
         let (interval_ms, generation) = subscribe_runtime(&runtime_handle, request)?;
         spawn_live_loop(
@@ -201,6 +204,7 @@ pub fn live_subscribe(
             generation,
             state.logger_arc(),
         );
+        process_handle.start(app);
         Ok(LiveSubscribeResponse { interval_ms })
     })
 }
@@ -209,11 +213,14 @@ pub fn live_subscribe(
 pub fn live_unsubscribe(
     state: State<'_, AppState>,
     runtime: State<'_, LiveRuntime>,
+    process_runtime: State<'_, ProcessRuntime>,
 ) -> IpcResult<()> {
     let state = state.inner();
     let runtime_handle = runtime.inner().clone();
+    let process_handle = process_runtime.inner().clone();
     with_safe_handler("live_unsubscribe", state, || {
         runtime_handle.unsubscribe();
+        process_handle.stop();
         Ok(())
     })
 }

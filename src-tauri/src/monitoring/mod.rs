@@ -9,6 +9,8 @@ pub mod live_scheduler;
 pub mod memory;
 pub mod network;
 pub mod pdh_worker;
+pub mod process;
+pub mod process_monitor;
 pub mod snapshot;
 pub mod system_info;
 pub mod temperature;

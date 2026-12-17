@@ -237,6 +237,14 @@ fn fallback_logical_cores() -> u32 {
     info.dwNumberOfProcessors
 }
 
+/// Logical processor count from the OS, used to normalize process CPU% (#71).
+pub fn system_logical_cores() -> u32 {
+    logical_processor_core_counts()
+        .map(|(_, logical)| logical)
+        .filter(|logical| *logical > 0)
+        .unwrap_or_else(|| fallback_logical_cores().max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

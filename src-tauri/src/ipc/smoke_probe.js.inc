@@ -81,6 +81,25 @@
     typeof entry === 'object' &&
     typeof entry.sensor === 'string' &&
     isFiniteNumber(entry.valueC);
+  const hasProcessEntryShape = (entry) =>
+    !!entry &&
+    typeof entry === 'object' &&
+    typeof entry.pid === 'number' &&
+    typeof entry.name === 'string' &&
+    isNullableNumber(entry.cpuPercent) &&
+    typeof entry.workingSetBytes === 'number' &&
+    nullableString(entry.execPath) &&
+    typeof entry.protected === 'boolean' &&
+    nullableString(entry.commandLine) &&
+    typeof entry.threadCount === 'number' &&
+    isNullableNumber(entry.creationTime) &&
+    nullableNumber(entry.parentPid);
+  const isValidProcessSnapshot = (snapshot) =>
+    !!snapshot &&
+    typeof snapshot === 'object' &&
+    isFiniteNumber(snapshot.timestamp) &&
+    Array.isArray(snapshot.processes) &&
+    snapshot.processes.every(hasProcessEntryShape);
   const isValidLiveSnapshot = (snapshot) => {
     if (!snapshot || typeof snapshot !== 'object') return false;
     if (!isFiniteNumber(snapshot.timestamp)) return false;
@@ -168,6 +187,74 @@
       } catch (_) {}
     }
   };
+  const checkProcessSnapshot = async (api) => {
+    if (
+      !api ||
+      typeof api.onProcessSnapshot !== 'function' ||
+      !api.live ||
+      typeof api.live.subscribe !== 'function' ||
+      typeof api.live.unsubscribe !== 'function'
+    ) {
+      return false;
+    }
+    let resolveSnapshot = null;
+    const snapshotPromise = new Promise((resolve) => {
+      resolveSnapshot = resolve;
+    });
+    let listenerUnsubscribe = null;
+    let timeoutId = null;
+    try {
+      listenerUnsubscribe = api.onProcessSnapshot((snapshot) => {
+        if (resolveSnapshot) {
+          const resolve = resolveSnapshot;
+          resolveSnapshot = null;
+          resolve(snapshot);
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const result = await api.live.subscribe({ intervalMs: 500 });
+      if (!result || result.ok !== true) {
+        return false;
+      }
+      const snapshot = await Promise.race([
+        snapshotPromise,
+        new Promise((resolve) => {
+          timeoutId = setTimeout(() => resolve(null), 5000);
+        }),
+      ]);
+      return isValidProcessSnapshot(snapshot);
+    } catch (_) {
+      return false;
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (typeof listenerUnsubscribe === 'function') {
+        try {
+          listenerUnsubscribe();
+        } catch (_) {}
+      }
+      try {
+        await api.live.unsubscribe();
+      } catch (_) {}
+    }
+  };
+  const checkProcessTerminate = async (api) => {
+    if (!api || typeof api.terminateProcess !== 'function') {
+      return false;
+    }
+    const rejected = (result) =>
+      !!result &&
+      result.ok === false &&
+      !!result.error &&
+      result.error.code === 'VALIDATION_FAILED' &&
+      !('stack' in result.error);
+    try {
+      const zero = await api.terminateProcess(0);
+      const negative = await api.terminateProcess(-1);
+      return rejected(zero) && rejected(negative);
+    } catch (_) {
+      return false;
+    }
+  };
   const startedAt = Date.now();
   const timer = setInterval(async () => {
     const api = window.api;
@@ -182,6 +269,8 @@
           cpuOk: false,
           gpuOk: false,
           liveOk: false,
+          processOk: false,
+          terminateOk: false,
         });
       }
       return;
@@ -217,6 +306,8 @@
       }
     } catch (_) {}
     const liveOk = await checkLive(api);
+    const processOk = await checkProcessSnapshot(api);
+    const terminateOk = await checkProcessTerminate(api);
     finish({
       hasApi: true,
       pingOk: pingOk,
@@ -225,6 +316,8 @@
       cpuOk: cpuOk,
       gpuOk: gpuOk,
       liveOk: liveOk,
+      processOk: processOk,
+      terminateOk: terminateOk,
     });
   }, 50);
 })();
