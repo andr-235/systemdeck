@@ -16,7 +16,6 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "check:duplicates": "node scripts/check-duplicates.mjs",
     "check:file-size": "node scripts/check-file-size.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

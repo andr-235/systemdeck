@@ -68,11 +68,11 @@ pub struct LiveRuntime {
 }
 
 impl LiveRuntime {
-    pub fn new() -> Self {
+    pub fn new(collector: LiveCollector) -> Self {
         Self {
             inner: Arc::new(LiveRuntimeInner {
                 scheduler: Mutex::new(LiveScheduler::new()),
-                collector: Mutex::new(LiveCollector::new()),
+                collector: Mutex::new(collector),
             }),
         }
     }
@@ -104,7 +104,7 @@ impl LiveRuntime {
 
 impl Default for LiveRuntime {
     fn default() -> Self {
-        Self::new()
+        Self::new(LiveCollector::new())
     }
 }
 
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn subscribe_runtime_clamps_optional_request_and_rejects_wrong_types() {
-        let runtime = LiveRuntime::new();
+        let runtime = LiveRuntime::new(LiveCollector::new());
         let (default_ms, default_generation) = subscribe_runtime(&runtime, None).unwrap();
         assert_eq!(default_ms, 1000);
         assert_eq!(default_generation, 1);

@@ -87,8 +87,11 @@ mod tests {
         assert!(script.contains("matched === true"));
         assert!(script.contains("system.getInfo"));
         assert!(script.contains("cpu.getInfo"));
+        assert!(script.contains("gpu.getInfo"));
         assert!(script.contains("systemOk"));
         assert!(script.contains("cpuOk"));
+        assert!(script.contains("gpuOk"));
+        assert!(script.contains("hasGpuInfoShape"));
         assert!(script.contains("installedRamBytes"));
         assert!(script.contains("physicalCores"));
         assert!(script.contains("onLiveSnapshot"));
@@ -97,6 +100,10 @@ mod tests {
         assert!(script.contains("liveOk"));
         assert!(script.contains("perCore"));
         assert!(script.contains("temperatures"));
+        assert!(script.contains("hasDiskShape"));
+        assert!(script.contains("hasNetworkShape"));
+        assert!(script.contains("hasGpuUtilShape"));
+        assert!(script.contains("hasTemperatureShape"));
     }
 
     #[test]

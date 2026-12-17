@@ -5,6 +5,7 @@ pub mod util;
 
 use std::sync::Arc;
 
+use tauri::Manager;
 use tauri::WebviewWindowBuilder;
 use tauri::webview::{NewWindowResponse, PermissionResponse};
 
@@ -15,19 +16,19 @@ use crate::util::logger;
 pub fn run() {
     let logger = logger::global_logger();
     let state = AppState::new(Arc::clone(&logger));
+    let live_runtime = ipc::live::LiveRuntime::new(state.live_collector());
     #[cfg(debug_assertions)]
     let smoke = ipc::smoke::smoke_enabled();
     #[cfg(not(debug_assertions))]
     let smoke = false;
 
-    let builder = tauri::Builder::default()
-        .manage(state)
-        .manage(ipc::live::LiveRuntime::new());
+    let builder = tauri::Builder::default().manage(state).manage(live_runtime);
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         ipc::ping::ping,
         ipc::cpu_info::cpu_info,
         ipc::system_info::system_info,
+        ipc::gpu_info::gpu_info,
         ipc::report::report_renderer_error,
         ipc::live::live_subscribe,
         ipc::live::live_unsubscribe,
@@ -38,6 +39,7 @@ pub fn run() {
         ipc::ping::ping,
         ipc::cpu_info::cpu_info,
         ipc::system_info::system_info,
+        ipc::gpu_info::gpu_info,
         ipc::report::report_renderer_error,
         ipc::live::live_subscribe,
         ipc::live::live_unsubscribe
@@ -45,6 +47,20 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            let state = app.state::<AppState>();
+            let temperature_monitor = state.temperature_monitor_arc();
+            if let Err(error) = std::thread::Builder::new()
+                .name("temperature-probe".to_owned())
+                .spawn(move || {
+                    let _ = temperature_monitor.probe();
+                })
+            {
+                state.logger().error(
+                    "monitoring",
+                    "temperature probe thread failed to start",
+                    Some(&serde_json::json!({ "error": error.to_string() })),
+                );
+            }
             let config = app
                 .config()
                 .app
