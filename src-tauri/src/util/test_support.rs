@@ -28,6 +28,16 @@ pub fn temp_logger(prefix: &str) -> (Arc<Logger>, PathBuf) {
     (logger, path)
 }
 
+pub fn clone_io<T: Clone>(result: &std::io::Result<T>) -> std::io::Result<T> {
+    match result {
+        Ok(value) => Ok(value.clone()),
+        Err(error) => match error.raw_os_error() {
+            Some(code) => Err(std::io::Error::from_raw_os_error(code)),
+            None => Err(std::io::Error::new(error.kind(), error.to_string())),
+        },
+    }
+}
+
 pub fn cpu_monitor() -> Arc<CpuInfoMonitor> {
     Arc::new(CpuInfoMonitor::new(Arc::new(WindowsCpuInfoSource)))
 }

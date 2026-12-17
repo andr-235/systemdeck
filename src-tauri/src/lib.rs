@@ -1,3 +1,4 @@
+pub mod cleaner;
 pub mod ipc;
 pub mod monitoring;
 pub mod security;
@@ -28,7 +29,10 @@ macro_rules! register_handlers {
             ipc::process_terminate::process_terminate,
             ipc::storage_scan::storage_scan_start,
             ipc::storage_scan::storage_scan_get,
-            ipc::storage_scan::storage_scan_cancel
+            ipc::storage_scan::storage_scan_cancel,
+            ipc::cleaner::cleaner_preview,
+            ipc::cleaner::cleaner_delete,
+            ipc::cleaner::cleaner_cancel
             $(, $extra)*
         ])
     };
@@ -60,6 +64,10 @@ pub fn run() {
         .setup(move |app| {
             let state = app.state::<AppState>();
             app.manage(ipc::storage_scan::StorageRuntime::new(
+                app.handle().clone(),
+                state.logger_arc(),
+            ));
+            app.manage(ipc::cleaner::cleaner_runtime(
                 app.handle().clone(),
                 state.logger_arc(),
             ));
