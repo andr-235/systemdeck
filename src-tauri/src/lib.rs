@@ -1,6 +1,7 @@
 pub mod ipc;
 pub mod monitoring;
 pub mod security;
+pub mod system;
 pub mod util;
 
 use std::sync::Arc;
@@ -13,37 +14,43 @@ use crate::ipc::state::AppState;
 use crate::security::navigation::is_allowed_url;
 use crate::util::logger;
 
+macro_rules! register_handlers {
+    ($builder:expr $(, $extra:path)* $(,)?) => {
+        $builder.invoke_handler(tauri::generate_handler![
+            ipc::ping::ping,
+            ipc::cpu_info::cpu_info,
+            ipc::system_info::system_info,
+            ipc::gpu_info::gpu_info,
+            ipc::report::report_renderer_error,
+            ipc::live::live_subscribe,
+            ipc::live::live_unsubscribe,
+            ipc::process_terminate::process_terminate
+            $(, $extra)*
+        ])
+    };
+}
+
 pub fn run() {
     let logger = logger::global_logger();
     let state = AppState::new(Arc::clone(&logger));
     let live_runtime = ipc::live::LiveRuntime::new(state.live_collector());
+    let process_runtime = ipc::process_snapshot::ProcessRuntime::new(
+        state.process_monitor_arc(),
+        Arc::clone(&logger),
+    );
     #[cfg(debug_assertions)]
     let smoke = ipc::smoke::smoke_enabled();
     #[cfg(not(debug_assertions))]
     let smoke = false;
 
-    let builder = tauri::Builder::default().manage(state).manage(live_runtime);
+    let builder = tauri::Builder::default()
+        .manage(state)
+        .manage(live_runtime)
+        .manage(process_runtime);
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        ipc::ping::ping,
-        ipc::cpu_info::cpu_info,
-        ipc::system_info::system_info,
-        ipc::gpu_info::gpu_info,
-        ipc::report::report_renderer_error,
-        ipc::live::live_subscribe,
-        ipc::live::live_unsubscribe,
-        ipc::smoke::smoke_report
-    ]);
+    let builder = register_handlers!(builder, ipc::smoke::smoke_report);
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        ipc::ping::ping,
-        ipc::cpu_info::cpu_info,
-        ipc::system_info::system_info,
-        ipc::gpu_info::gpu_info,
-        ipc::report::report_renderer_error,
-        ipc::live::live_subscribe,
-        ipc::live::live_unsubscribe
-    ]);
+    let builder = register_handlers!(builder);
 
     builder
         .setup(move |app| {

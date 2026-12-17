@@ -131,6 +131,57 @@ where
     finish_handler(command, state, outcome)
 }
 
+pub async fn with_blocking_handler<T, F>(
+    command: &'static str,
+    state: &AppState,
+    job: F,
+) -> IpcResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, HandlerError> + Send + 'static,
+{
+    with_safe_handler_async(command, state, move || async move {
+        tauri::async_runtime::spawn_blocking(job)
+            .await
+            .map_err(|error| HandlerError::internal(format!("{command} task failed: {error}")))?
+    })
+    .await
+}
+
+macro_rules! define_info_command {
+    ($handler:ident, $command:ident, $command_name:literal, $monitor:ident, $response:ty) => {
+        pub fn $handler(
+            state: &$crate::ipc::state::AppState,
+        ) -> $crate::ipc::result::IpcResult<$response> {
+            $crate::ipc::wrapper::with_safe_handler($command_name, state, || {
+                state
+                    .$monitor()
+                    .get_info()
+                    .map_err($crate::ipc::wrapper::HandlerError::internal)
+            })
+        }
+
+        #[tauri::command]
+        pub async fn $command(
+            state: tauri::State<'_, $crate::ipc::state::AppState>,
+        ) -> Result<$crate::ipc::result::IpcResult<$response>, String> {
+            let monitor = state.$monitor();
+            Ok($crate::ipc::wrapper::with_blocking_handler(
+                $command_name,
+                state.inner(),
+                move || {
+                    monitor
+                        .get_info()
+                        .map_err($crate::ipc::wrapper::HandlerError::internal)
+                },
+            )
+            .await)
+        }
+    };
+}
+
+pub(crate) use define_info_command;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,78 +198,84 @@ mod tests {
         fs::read_to_string(path).unwrap_or_default()
     }
 
+    fn run(test: impl FnOnce(&AppState, &Path)) {
+        let (state, path) = test_state();
+        test(&state, &path);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
     #[test]
     fn success_returns_ok_envelope_and_logs_success() {
-        let (state, path) = test_state();
-        let result = with_safe_handler("test_cmd", &state, || Ok(serde_json::json!({ "x": 1 })));
-        assert_eq!(
-            serde_json::to_string(&result).unwrap(),
-            r#"{"ok":true,"data":{"x":1}}"#
-        );
-        assert!(read_log(&path).contains("ipc success: test_cmd"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
+        run(|state, path| {
+            let result = with_safe_handler("test_cmd", state, || Ok(serde_json::json!({ "x": 1 })));
+            assert_eq!(
+                serde_json::to_string(&result).unwrap(),
+                r#"{"ok":true,"data":{"x":1}}"#
+            );
+            assert!(read_log(path).contains("ipc success: test_cmd"));
+        });
     }
 
     #[test]
     fn validation_error_is_returned_to_ipc() {
-        let (state, path) = test_state();
-        let result: IpcResult<()> = with_safe_handler("test_cmd", &state, || {
-            Err(HandlerError::validation("Invalid payload"))
+        run(|state, _| {
+            let result: IpcResult<()> = with_safe_handler("test_cmd", state, || {
+                Err(HandlerError::validation("Invalid payload"))
+            });
+            assert_eq!(
+                serde_json::to_string(&result).unwrap(),
+                r#"{"ok":false,"error":{"code":"VALIDATION_FAILED","message":"Invalid payload"}}"#
+            );
         });
-        assert_eq!(
-            serde_json::to_string(&result).unwrap(),
-            r#"{"ok":false,"error":{"code":"VALIDATION_FAILED","message":"Invalid payload"}}"#
-        );
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn internal_error_hides_details_from_ipc_but_logs_them_with_stack() {
-        let (state, path) = test_state();
-        let result: IpcResult<()> = with_safe_handler("test_cmd", &state, || {
-            Err(HandlerError::internal("secret detail"))
+        run(|state, path| {
+            let result: IpcResult<()> = with_safe_handler("test_cmd", state, || {
+                Err(HandlerError::internal("secret detail"))
+            });
+            assert_eq!(
+                serde_json::to_string(&result).unwrap(),
+                r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
+            );
+            let log = read_log(path);
+            assert!(log.contains("secret detail"));
+            assert!(log.contains("\"stack\""));
         });
-        assert_eq!(
-            serde_json::to_string(&result).unwrap(),
-            r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
-        );
-        let log = read_log(&path);
-        assert!(log.contains("secret detail"));
-        assert!(log.contains("\"stack\""));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn panic_returns_safe_internal_error_and_logs_detail_with_stack() {
-        let (state, path) = test_state();
-        let result: IpcResult<()> = with_safe_handler("test_cmd", &state, || {
-            panic!("boom panic detail");
+        run(|state, path| {
+            let result: IpcResult<()> = with_safe_handler("test_cmd", state, || {
+                panic!("boom panic detail");
+            });
+            assert_eq!(
+                serde_json::to_string(&result).unwrap(),
+                r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
+            );
+            let log = read_log(path);
+            assert!(log.contains("ipc panic: test_cmd"));
+            assert!(log.contains("boom panic detail"));
+            assert!(log.contains("\"stack\""));
         });
-        assert_eq!(
-            serde_json::to_string(&result).unwrap(),
-            r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
-        );
-        let log = read_log(&path);
-        assert!(log.contains("ipc panic: test_cmd"));
-        assert!(log.contains("boom panic detail"));
-        assert!(log.contains("\"stack\""));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn wrapper_returns_rate_limited_on_21st_request() {
-        let (state, path) = test_state();
-        for _ in 0..20 {
-            let result: IpcResult<()> = with_safe_handler("rate_cmd", &state, || Ok(()));
-            assert!(matches!(result, IpcResult::Ok(())));
-        }
-        let limited: IpcResult<()> = with_safe_handler("rate_cmd", &state, || Ok(()));
-        assert_eq!(
-            serde_json::to_string(&limited).unwrap(),
-            r#"{"ok":false,"error":{"code":"RATE_LIMITED","message":"Too many requests"}}"#
-        );
-        assert!(read_log(&path).contains("rate limited: rate_cmd"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
+        run(|state, path| {
+            for _ in 0..20 {
+                let result: IpcResult<()> = with_safe_handler("rate_cmd", state, || Ok(()));
+                assert!(matches!(result, IpcResult::Ok(())));
+            }
+            let limited: IpcResult<()> = with_safe_handler("rate_cmd", state, || Ok(()));
+            assert_eq!(
+                serde_json::to_string(&limited).unwrap(),
+                r#"{"ok":false,"error":{"code":"RATE_LIMITED","message":"Too many requests"}}"#
+            );
+            assert!(read_log(path).contains("rate limited: rate_cmd"));
+        });
     }
 
     fn block_on<F: Future>(future: F) -> F::Output {
@@ -235,27 +292,27 @@ mod tests {
 
     #[test]
     fn async_handler_supports_success_and_catches_panic() {
-        let (state, path) = test_state();
-        let success: IpcResult<&str> =
-            block_on(with_safe_handler_async("async_ok", &state, || async {
-                Ok("done")
-            }));
-        assert_eq!(
-            serde_json::to_string(&success).unwrap(),
-            r#"{"ok":true,"data":"done"}"#
-        );
+        run(|state, path| {
+            let success: IpcResult<&str> =
+                block_on(with_safe_handler_async("async_ok", state, || async {
+                    Ok("done")
+                }));
+            assert_eq!(
+                serde_json::to_string(&success).unwrap(),
+                r#"{"ok":true,"data":"done"}"#
+            );
 
-        let panic_result: IpcResult<()> =
-            block_on(with_safe_handler_async("async_panic", &state, || async {
-                panic!("async boom");
-            }));
-        assert_eq!(
-            serde_json::to_string(&panic_result).unwrap(),
-            r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
-        );
-        let log = read_log(&path);
-        assert!(log.contains("async boom"));
-        assert!(log.contains("\"stack\""));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
+            let panic_result: IpcResult<()> =
+                block_on(with_safe_handler_async("async_panic", state, || async {
+                    panic!("async boom");
+                }));
+            assert_eq!(
+                serde_json::to_string(&panic_result).unwrap(),
+                r#"{"ok":false,"error":{"code":"INTERNAL","message":"Internal error"}}"#
+            );
+            let log = read_log(path);
+            assert!(log.contains("async boom"));
+            assert!(log.contains("\"stack\""));
+        });
     }
 }

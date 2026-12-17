@@ -1,16 +1,26 @@
-pub mod cache;
-pub mod collector;
-pub mod cpu;
-pub mod cpu_info;
-pub mod disk;
-pub mod gpu;
-pub mod gpu_info;
-pub mod live_scheduler;
-pub mod memory;
-pub mod network;
-pub mod pdh_worker;
-pub mod snapshot;
-pub mod system_info;
-pub mod temperature;
-pub mod wmi_worker;
-pub mod worker;
+macro_rules! modules {
+    ($($name:ident),* $(,)?) => {
+        $(pub mod $name;)*
+    };
+}
+
+modules!(
+    cache,
+    collector,
+    cpu,
+    cpu_info,
+    disk,
+    gpu,
+    gpu_info,
+    live_scheduler,
+    memory,
+    network,
+    pdh_worker,
+    process,
+    process_monitor,
+    snapshot,
+    system_info,
+    temperature,
+    wmi_worker,
+    worker,
+);

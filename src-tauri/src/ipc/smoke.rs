@@ -104,6 +104,13 @@ mod tests {
         assert!(script.contains("hasNetworkShape"));
         assert!(script.contains("hasGpuUtilShape"));
         assert!(script.contains("hasTemperatureShape"));
+        assert!(script.contains("hasProcessEntryShape"));
+        assert!(script.contains("isValidProcessSnapshot"));
+        assert!(script.contains("onProcessSnapshot"));
+        assert!(script.contains("terminateProcess"));
+        assert!(script.contains("VALIDATION_FAILED"));
+        assert!(script.contains("processOk"));
+        assert!(script.contains("terminateOk"));
     }
 
     #[test]

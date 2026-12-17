@@ -1,6 +1,10 @@
+use std::sync::Arc;
+
 use wmi::WMIConnection;
 
-use crate::monitoring::worker::{Worker, ensure_open};
+use crate::monitoring::cache::MonitorSource;
+use crate::monitoring::worker::{Worker, WorkerError, ensure_open, map_worker_error};
+use crate::util::logger::Logger;
 
 #[derive(Default)]
 pub struct WmiConnections {
@@ -40,36 +44,80 @@ impl Default for Worker<WmiConnections> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::monitoring::worker::WorkerError;
-    use std::time::Duration;
+pub struct WmiClient {
+    worker: Arc<WmiWorker>,
+    logger: Arc<Logger>,
+}
 
-    #[test]
-    fn timeout_returns_worker_error_without_waiting_for_job() {
-        let worker = WmiWorker::new();
-        let started = std::time::Instant::now();
-        let result = worker.query_with_timeout(
-            |_| {
-                std::thread::sleep(Duration::from_millis(120));
-                Ok(1u32)
-            },
-            Duration::from_millis(10),
-        );
-        assert_eq!(result, Err(WorkerError::Timeout));
-        assert!(started.elapsed() < Duration::from_millis(100));
+impl WmiClient {
+    pub fn new(worker: Arc<WmiWorker>, logger: Arc<Logger>) -> Self {
+        Self { worker, logger }
     }
 
-    #[test]
-    fn propagates_job_failure() {
-        let worker = WmiWorker::new();
-        let result = worker.query::<u32, _>(|_| Err("WMI query failed: access denied".to_owned()));
-        assert_eq!(
-            result,
-            Err(WorkerError::Failed(
-                "WMI query failed: access denied".to_owned()
-            ))
-        );
+    pub fn query<T, F>(&self, namespace: WmiNamespace, job: F) -> Result<T, WorkerError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&WMIConnection) -> Result<T, String> + Send + 'static,
+    {
+        self.worker.query(move |connections| {
+            let connection = match namespace {
+                WmiNamespace::Cimv2 => connections.cimv2()?,
+                WmiNamespace::RootWmi => connections.root_wmi()?,
+            };
+            job(connection)
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum WmiNamespace {
+    Cimv2,
+    RootWmi,
+}
+
+pub struct WmiQuerySource<T> {
+    client: WmiClient,
+    namespace: WmiNamespace,
+    query: fn(&WMIConnection) -> Result<T, String>,
+    timeout_fallback: Option<fn() -> T>,
+    timeout_message: &'static str,
+    failure_message: &'static str,
+}
+
+impl<T> WmiQuerySource<T> {
+    pub fn new(
+        worker: Arc<WmiWorker>,
+        logger: Arc<Logger>,
+        namespace: WmiNamespace,
+        query: fn(&WMIConnection) -> Result<T, String>,
+        timeout_fallback: Option<fn() -> T>,
+        timeout_message: &'static str,
+        failure_message: &'static str,
+    ) -> Self {
+        Self {
+            client: WmiClient::new(worker, logger),
+            namespace,
+            query,
+            timeout_fallback,
+            timeout_message,
+            failure_message,
+        }
+    }
+}
+
+impl<T: Send + 'static> MonitorSource<T> for WmiQuerySource<T> {
+    fn fetch(&self) -> Result<T, String> {
+        let result = self.client.query(self.namespace, self.query);
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => map_worker_error(
+                &self.client.logger,
+                "wmi",
+                self.timeout_message,
+                self.failure_message,
+                error,
+                self.timeout_fallback,
+            ),
+        }
     }
 }

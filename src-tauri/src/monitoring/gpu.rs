@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::monitoring::pdh_worker::{PdhSample, PdhWorker};
+use crate::monitoring::cache::MonitorSource;
+use crate::monitoring::pdh_worker::{PdhQuerySource, PdhSample, PdhWorker};
 use crate::monitoring::snapshot::GpuUtilizationEntry;
-use crate::monitoring::worker::{WorkerError, log_worker_error};
+use crate::monitoring::worker::WorkerError;
 use crate::util::logger::Logger;
 use crate::util::math::round_to_tenth;
 
@@ -82,55 +83,31 @@ pub fn aggregate_gpu_util_samples(samples: &[PdhSample]) -> Vec<GpuUtilizationEn
         .collect()
 }
 
-pub trait GpuUtilSource: Send + Sync {
-    fn read(&self) -> Result<Vec<GpuUtilizationEntry>, String>;
-}
+pub type PdhGpuUtilSource = PdhQuerySource<Vec<GpuUtilizationEntry>>;
 
-pub struct PdhGpuUtilSource {
-    worker: Arc<PdhWorker>,
-    logger: Arc<Logger>,
-}
-
-impl PdhGpuUtilSource {
-    pub fn new(worker: Arc<PdhWorker>, logger: Arc<Logger>) -> Self {
-        Self { worker, logger }
-    }
-}
-
-impl GpuUtilSource for PdhGpuUtilSource {
-    fn read(&self) -> Result<Vec<GpuUtilizationEntry>, String> {
-        match self.worker.read_gpu() {
-            Ok(samples) => Ok(aggregate_gpu_util_samples(&samples)),
-            Err(error) => map_gpu_util_error(error, &self.logger),
-        }
-    }
-}
-
-fn map_gpu_util_error(
-    error: WorkerError,
-    logger: &Logger,
-) -> Result<Vec<GpuUtilizationEntry>, String> {
-    log_worker_error(
+pub fn gpu_util_source(worker: Arc<PdhWorker>, logger: Arc<Logger>) -> PdhGpuUtilSource {
+    PdhQuerySource::new(
+        worker,
         logger,
-        "pdh",
+        read_gpu_util,
+        Some(unavailable_gpu_util),
         "PDH GPU utilization read timed out",
         "PDH GPU utilization read failed",
-        &error,
-    );
-    if error == WorkerError::Timeout {
-        Ok(unavailable_gpu_util())
-    } else {
-        Err(error.detail())
-    }
+    )
+}
+
+fn read_gpu_util(worker: &PdhWorker) -> Result<Vec<GpuUtilizationEntry>, WorkerError> {
+    let samples = worker.read_gpu()?;
+    Ok(aggregate_gpu_util_samples(&samples))
 }
 
 pub struct GpuLiveMonitor {
-    source: Arc<dyn GpuUtilSource>,
+    source: Arc<dyn MonitorSource<Vec<GpuUtilizationEntry>>>,
     warmed: bool,
 }
 
 impl GpuLiveMonitor {
-    pub fn new(source: Arc<dyn GpuUtilSource>) -> Self {
+    pub fn new(source: Arc<dyn MonitorSource<Vec<GpuUtilizationEntry>>>) -> Self {
         Self {
             source,
             warmed: false,
@@ -140,10 +117,7 @@ impl GpuLiveMonitor {
     /// Parity with Electron `GpuMonitor.getLive()`: first tick is warmup (`null`),
     /// source failure degrades to Unavailable without failing the snapshot tick.
     pub fn read(&mut self) -> Vec<GpuUtilizationEntry> {
-        let current = match self.source.read() {
-            Ok(entries) => entries,
-            Err(_) => unavailable_gpu_util(),
-        };
+        let current = self.source.fetch().unwrap_or_else(|_| unavailable_gpu_util());
         if !self.warmed {
             self.warmed = true;
             return current
@@ -158,15 +132,13 @@ impl GpuLiveMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::test_support;
-    use std::fs;
 
     struct FakeGpuUtilSource {
         result: Result<Vec<GpuUtilizationEntry>, String>,
     }
 
-    impl GpuUtilSource for FakeGpuUtilSource {
-        fn read(&self) -> Result<Vec<GpuUtilizationEntry>, String> {
+    impl MonitorSource<Vec<GpuUtilizationEntry>> for FakeGpuUtilSource {
+        fn fetch(&self) -> Result<Vec<GpuUtilizationEntry>, String> {
             self.result.clone()
         }
     }
@@ -318,28 +290,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn gpu_util_error_maps_to_unavailable_and_logs_failures() {
-        let (logger, path) = test_support::temp_logger("gpu-util-error-test");
-        assert_eq!(
-            map_gpu_util_error(WorkerError::Timeout, &logger).unwrap(),
-            vec![GpuUtilizationEntry { utilization: None }]
-        );
-        assert_eq!(
-            map_gpu_util_error(WorkerError::Failed("no counter".to_owned()), &logger).unwrap_err(),
-            "no counter"
-        );
-        assert!(
-            map_gpu_util_error(WorkerError::Disconnected, &logger)
-                .unwrap_err()
-                .contains("disconnected")
-        );
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("PDH GPU utilization read timed out"));
-        assert!(log.contains("timeoutMs"));
-        assert!(log.contains("PDH GPU utilization read failed"));
-        assert!(log.contains("no counter"));
-        assert!(log.contains("worker disconnected"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
 }

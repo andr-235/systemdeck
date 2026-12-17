@@ -43,6 +43,21 @@ pub fn log_worker_error(
     logger.error(source, message, Some(&meta));
 }
 
+pub fn map_worker_error<T>(
+    logger: &Logger,
+    source: &str,
+    timeout_message: &str,
+    failure_message: &str,
+    error: WorkerError,
+    timeout_fallback: Option<fn() -> T>,
+) -> Result<T, String> {
+    log_worker_error(logger, source, timeout_message, failure_message, &error);
+    match (error, timeout_fallback) {
+        (WorkerError::Timeout, Some(fallback)) => Ok(fallback()),
+        (error, _) => Err(error.detail()),
+    }
+}
+
 pub fn receive_with_timeout<T>(
     receiver: &mpsc::Receiver<Result<T, String>>,
     timeout: Duration,
@@ -142,6 +157,65 @@ fn worker_loop<S: Default + 'static>(receiver: mpsc::Receiver<QueuedJob<S>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::test_support;
+    use std::fs;
+
+    #[test]
+    fn maps_worker_errors_to_fallback_or_detail_and_logs() {
+        let (logger, path) = test_support::temp_logger("worker-error-test");
+        assert_eq!(
+            map_worker_error(
+                &logger,
+                "wmi",
+                "timed out",
+                "failed",
+                WorkerError::Timeout,
+                Some(|| 7u32)
+            ),
+            Ok(7)
+        );
+        assert_eq!(
+            map_worker_error(
+                &logger,
+                "wmi",
+                "timed out",
+                "failed",
+                WorkerError::Timeout,
+                None::<fn() -> u32>
+            ),
+            Err("timed out after 5000 ms".to_owned())
+        );
+        assert_eq!(
+            map_worker_error(
+                &logger,
+                "wmi",
+                "timed out",
+                "failed",
+                WorkerError::Failed("access denied".to_owned()),
+                Some(|| 7u32)
+            ),
+            Err("access denied".to_owned())
+        );
+        assert!(
+            map_worker_error(
+                &logger,
+                "wmi",
+                "timed out",
+                "failed",
+                WorkerError::Disconnected,
+                Some(|| 7u32)
+            )
+            .unwrap_err()
+            .contains("disconnected")
+        );
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("timed out"));
+        assert!(log.contains("timeoutMs"));
+        assert!(log.contains("failed"));
+        assert!(log.contains("access denied"));
+        assert!(log.contains("worker disconnected"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
 
     #[test]
     fn maps_success_failure_timeout_and_disconnect() {
@@ -178,6 +252,21 @@ mod tests {
         assert!(slot.is_none());
         assert_eq!(*ensure_open(&mut slot, || Ok(7)).unwrap(), 7);
         assert_eq!(*ensure_open(&mut slot, || Ok(9)).unwrap(), 7);
+    }
+
+    #[test]
+    fn worker_times_out_without_waiting_for_job() {
+        let worker = Worker::<u32>::with_name("TEST");
+        let started = std::time::Instant::now();
+        let result = worker.query_with_timeout(
+            |_| {
+                std::thread::sleep(Duration::from_millis(120));
+                Ok(1u32)
+            },
+            Duration::from_millis(10),
+        );
+        assert_eq!(result, Err(WorkerError::Timeout));
+        assert!(started.elapsed() < Duration::from_millis(100));
     }
 
     #[test]

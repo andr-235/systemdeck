@@ -2,10 +2,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::State;
 
-use crate::ipc::request::parse_request;
-use crate::ipc::result::IpcResult;
-use crate::ipc::state::AppState;
-use crate::ipc::wrapper::{HandlerError, with_safe_handler};
+use crate::ipc::{
+    request::parse_request,
+    result::IpcResult,
+    state::AppState,
+    wrapper::{HandlerError, with_safe_handler},
+};
 
 const RENDERER_SCOPE: &str = "renderer";
 const INVALID_PAYLOAD_MESSAGE: &str = "Invalid reportRendererError payload";

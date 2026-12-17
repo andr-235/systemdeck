@@ -73,15 +73,27 @@ pub struct LiveSnapshot {
 mod tests {
     use super::*;
 
+    fn base_snapshot(timestamp: u64, cpu: CpuLiveMetrics, memory: MemoryMetrics) -> LiveSnapshot {
+        LiveSnapshot {
+            timestamp,
+            cpu,
+            memory,
+            disks: Vec::new(),
+            network: Vec::new(),
+            gpu: Vec::new(),
+            temperatures: Vec::new(),
+        }
+    }
+
     #[test]
     fn live_snapshot_mirrors_shared_contract_json() {
-        let snapshot = LiveSnapshot {
-            timestamp: 1_700_000_000_000,
-            cpu: CpuLiveMetrics {
+        let snapshot = base_snapshot(
+            1_700_000_000_000,
+            CpuLiveMetrics {
                 overall: Some(12.5),
                 per_core: vec![Some(10.0), Some(33.3), None],
             },
-            memory: MemoryMetrics {
+            MemoryMetrics {
                 total: Some(1000),
                 used: Some(405),
                 available: Some(595),
@@ -92,11 +104,7 @@ mod tests {
                     percent: 25.5,
                 }),
             },
-            disks: Vec::new(),
-            network: Vec::new(),
-            gpu: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        );
         assert_eq!(
             serde_json::to_string(&snapshot).unwrap(),
             r#"{"timestamp":1700000000000,"cpu":{"overall":12.5,"perCore":[10.0,33.3,null]},"memory":{"total":1000,"used":405,"available":595,"percent":40.5,"swap":{"total":200,"used":51,"percent":25.5}},"disks":[],"network":[],"gpu":[],"temperatures":[]}"#
@@ -105,24 +113,20 @@ mod tests {
 
     #[test]
     fn unavailable_values_serialize_as_explicit_nulls() {
-        let snapshot = LiveSnapshot {
-            timestamp: 1,
-            cpu: CpuLiveMetrics {
+        let snapshot = base_snapshot(
+            1,
+            CpuLiveMetrics {
                 overall: None,
                 per_core: vec![None],
             },
-            memory: MemoryMetrics {
+            MemoryMetrics {
                 total: None,
                 used: None,
                 available: None,
                 percent: None,
                 swap: None,
             },
-            disks: Vec::new(),
-            network: Vec::new(),
-            gpu: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        );
         assert_eq!(
             serde_json::to_string(&snapshot).unwrap(),
             r#"{"timestamp":1,"cpu":{"overall":null,"perCore":[null]},"memory":{"total":null,"used":null,"available":null,"percent":null,"swap":null},"disks":[],"network":[],"gpu":[],"temperatures":[]}"#
@@ -132,18 +136,6 @@ mod tests {
     #[test]
     fn live_snapshot_section_mirrors_shared_camel_case_fields() {
         let snapshot = LiveSnapshot {
-            timestamp: 1,
-            cpu: CpuLiveMetrics {
-                overall: None,
-                per_core: Vec::new(),
-            },
-            memory: MemoryMetrics {
-                total: None,
-                used: None,
-                available: None,
-                percent: None,
-                swap: None,
-            },
             disks: vec![DiskVolumeMetrics {
                 id: "C:".to_owned(),
                 name: Some("System".to_owned()),
@@ -166,6 +158,20 @@ mod tests {
                 sensor: "thermal-zone".to_owned(),
                 value_c: 45.0,
             }],
+            ..base_snapshot(
+                1,
+                CpuLiveMetrics {
+                    overall: None,
+                    per_core: Vec::new(),
+                },
+                MemoryMetrics {
+                    total: None,
+                    used: None,
+                    available: None,
+                    percent: None,
+                    swap: None,
+                },
+            )
         };
         assert_eq!(
             serde_json::to_string(&snapshot).unwrap(),

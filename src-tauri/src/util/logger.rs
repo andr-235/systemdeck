@@ -62,6 +62,16 @@ struct LogEntry<'a> {
     meta: Option<Value>,
 }
 
+macro_rules! log_level_methods {
+    ($($name:ident => $level:ident),* $(,)?) => {
+        $(
+            pub fn $name(&self, scope: &str, msg: &str, meta: Option<&Value>) {
+                self.log(LogLevel::$level, scope, msg, meta);
+            }
+        )*
+    };
+}
+
 impl Logger {
     pub fn new(path: impl Into<PathBuf>, level: LogLevel) -> Self {
         Self {
@@ -98,24 +108,12 @@ impl Logger {
         let _ = self.try_write_line(&line);
     }
 
-    pub fn trace(&self, scope: &str, msg: &str, meta: Option<&Value>) {
-        self.log(LogLevel::Trace, scope, msg, meta);
-    }
-
-    pub fn debug(&self, scope: &str, msg: &str, meta: Option<&Value>) {
-        self.log(LogLevel::Debug, scope, msg, meta);
-    }
-
-    pub fn info(&self, scope: &str, msg: &str, meta: Option<&Value>) {
-        self.log(LogLevel::Info, scope, msg, meta);
-    }
-
-    pub fn warn(&self, scope: &str, msg: &str, meta: Option<&Value>) {
-        self.log(LogLevel::Warn, scope, msg, meta);
-    }
-
-    pub fn error(&self, scope: &str, msg: &str, meta: Option<&Value>) {
-        self.log(LogLevel::Error, scope, msg, meta);
+    log_level_methods! {
+        trace => Trace,
+        debug => Debug,
+        info => Info,
+        warn => Warn,
+        error => Error,
     }
 
     fn try_write_line(&self, line: &str) -> std::io::Result<()> {
@@ -299,17 +297,13 @@ fn push_replacement(out: &mut String, prefix: &str, suffix: &str) {
     out.push_str(suffix);
 }
 
-fn redact_quoted_pair(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
+fn redact_pair_value(
+    text: &str,
+    start: usize,
+    value_start: usize,
+    is_terminator: impl Fn(u8) -> bool,
+) -> Option<(usize, String)> {
     let bytes = text.as_bytes();
-    let key = &text[start + 1..end - 1];
-    if !is_sensitive_key(key) {
-        return None;
-    }
-    let colon = skip_ascii_whitespace(bytes, end);
-    if bytes.get(colon) != Some(&b':') {
-        return None;
-    }
-    let value_start = skip_ascii_whitespace(bytes, colon + 1);
     if value_start >= bytes.len() {
         return None;
     }
@@ -321,12 +315,7 @@ fn redact_quoted_pair(text: &str, start: usize, end: usize) -> Option<(usize, St
         Some((value_end, out))
     } else {
         let mut value_end = value_start;
-        while value_end < bytes.len()
-            && !matches!(
-                bytes[value_end],
-                b',' | b'}' | b']' | b'\n' | b'\r' | b' ' | b'\t'
-            )
-        {
+        while value_end < bytes.len() && !is_terminator(bytes[value_end]) {
             value_end += 1;
         }
         if value_end == value_start {
@@ -336,6 +325,22 @@ fn redact_quoted_pair(text: &str, start: usize, end: usize) -> Option<(usize, St
         push_replacement(&mut out, "", "");
         Some((value_end, out))
     }
+}
+
+fn redact_quoted_pair(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
+    let bytes = text.as_bytes();
+    let key = &text[start + 1..end - 1];
+    if !is_sensitive_key(key) {
+        return None;
+    }
+    let colon = skip_ascii_whitespace(bytes, end);
+    if bytes.get(colon) != Some(&b':') {
+        return None;
+    }
+    let value_start = skip_ascii_whitespace(bytes, colon + 1);
+    redact_pair_value(text, start, value_start, |byte| {
+        matches!(byte, b',' | b'}' | b']' | b'\n' | b'\r' | b' ' | b'\t')
+    })
 }
 
 fn redact_bare_pair(text: &str, start: usize, end: usize) -> Option<(usize, String)> {
@@ -349,32 +354,12 @@ fn redact_bare_pair(text: &str, start: usize, end: usize) -> Option<(usize, Stri
         return None;
     }
     let value_start = skip_ascii_whitespace(bytes, separator + 1);
-    if value_start >= bytes.len() {
-        return None;
-    }
-    let mut out = String::new();
-    if bytes[value_start] == b'"' {
-        let value_end = find_quoted_end(bytes, value_start)?;
-        out.push_str(&text[start..value_start + 1]);
-        push_replacement(&mut out, "", "\"");
-        Some((value_end, out))
-    } else {
-        let mut value_end = value_start;
-        while value_end < bytes.len()
-            && !matches!(
-                bytes[value_end],
-                b' ' | b'\t' | b'\n' | b'\r' | b',' | b';' | b'}' | b']' | b'&' | b')'
-            )
-        {
-            value_end += 1;
-        }
-        if value_end == value_start {
-            return None;
-        }
-        out.push_str(&text[start..value_start]);
-        push_replacement(&mut out, "", "");
-        Some((value_end, out))
-    }
+    redact_pair_value(text, start, value_start, |byte| {
+        matches!(
+            byte,
+            b' ' | b'\t' | b'\n' | b'\r' | b',' | b';' | b'}' | b']' | b'&' | b')'
+        )
+    })
 }
 
 /// Redacts key-value pairs inside free-form strings (`"password":"x"`,

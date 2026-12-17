@@ -1,36 +1,19 @@
-use std::sync::Arc;
-
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
 };
 use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::core::PCWSTR;
 
+use crate::monitoring::cache::{MonitorSource, ReadMonitor};
 use crate::monitoring::snapshot::DiskVolumeMetrics;
 use crate::util::math::{non_empty, percent_from};
 
-pub trait DiskVolumeSource: Send + Sync {
-    fn read(&self) -> Result<Vec<DiskVolumeMetrics>, String>;
-}
-
-pub struct DiskMonitor {
-    source: Arc<dyn DiskVolumeSource>,
-}
-
-impl DiskMonitor {
-    pub fn new(source: Arc<dyn DiskVolumeSource>) -> Self {
-        Self { source }
-    }
-
-    pub fn read(&self) -> Vec<DiskVolumeMetrics> {
-        self.source.read().unwrap_or_default()
-    }
-}
+pub type DiskMonitor = ReadMonitor<Vec<DiskVolumeMetrics>>;
 
 pub struct WindowsDiskVolumeSource;
 
-impl DiskVolumeSource for WindowsDiskVolumeSource {
-    fn read(&self) -> Result<Vec<DiskVolumeMetrics>, String> {
+impl MonitorSource<Vec<DiskVolumeMetrics>> for WindowsDiskVolumeSource {
+    fn fetch(&self) -> Result<Vec<DiskVolumeMetrics>, String> {
         read_disk_volumes()
     }
 }
@@ -161,16 +144,6 @@ fn wide_buffer_to_string(buffer: &[u16]) -> Option<String> {
 mod tests {
     use super::*;
 
-    struct FakeSource {
-        result: Result<Vec<DiskVolumeMetrics>, String>,
-    }
-
-    impl DiskVolumeSource for FakeSource {
-        fn read(&self) -> Result<Vec<DiskVolumeMetrics>, String> {
-            self.result.clone()
-        }
-    }
-
     fn volume() -> DiskVolumeMetrics {
         DiskVolumeMetrics {
             id: "C:".to_owned(),
@@ -228,19 +201,6 @@ mod tests {
             ("G:\\".to_owned(), 6),
         ]);
         assert_eq!(filtered, vec!["C:\\"]);
-    }
-
-    #[test]
-    fn monitor_returns_volumes_from_source_and_falls_back_on_error() {
-        let monitor = DiskMonitor::new(Arc::new(FakeSource {
-            result: Ok(vec![volume()]),
-        }));
-        assert_eq!(monitor.read(), vec![volume()]);
-
-        let failing = DiskMonitor::new(Arc::new(FakeSource {
-            result: Err("enumerate failed".to_owned()),
-        }));
-        assert!(failing.read().is_empty());
     }
 
     #[test]

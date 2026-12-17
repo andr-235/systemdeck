@@ -7,9 +7,8 @@ use windows::Win32::System::SystemInformation::{
 use windows::core::PWSTR;
 use wmi::WMIConnection;
 
-use crate::monitoring::cache::CachedSource;
-use crate::monitoring::wmi_worker::WmiWorker;
-use crate::monitoring::worker::{WorkerError, log_worker_error};
+use crate::monitoring::cache::CachedMonitor;
+use crate::monitoring::wmi_worker::{WmiNamespace, WmiQuerySource, WmiWorker};
 use crate::util::logger::Logger;
 
 const COMPUTER_NAME_BUFFER_LEN: usize = 256;
@@ -30,67 +29,22 @@ pub struct SystemInfoResponse {
     pub installed_ram_bytes: Option<u64>,
 }
 
-pub trait SystemInfoSource: Send + Sync {
-    fn fetch(&self) -> Result<SystemInfoResponse, String>;
-}
+pub type SystemInfoMonitor = CachedMonitor<SystemInfoResponse>;
+pub type WindowsSystemInfoSource = WmiQuerySource<SystemInfoResponse>;
 
-pub struct SystemInfoMonitor {
-    source: Arc<dyn SystemInfoSource>,
-    cache: CachedSource<SystemInfoResponse>,
-}
-
-impl SystemInfoMonitor {
-    pub fn new(source: Arc<dyn SystemInfoSource>) -> Self {
-        Self {
-            source,
-            cache: CachedSource::new(),
-        }
-    }
-
-    pub fn get_info(&self) -> Result<SystemInfoResponse, String> {
-        self.cache.get_or_fetch(|| self.source.fetch())
-    }
-}
-
-pub struct WindowsSystemInfoSource {
+pub fn system_info_source(
     worker: Arc<WmiWorker>,
     logger: Arc<Logger>,
-}
-
-impl WindowsSystemInfoSource {
-    pub fn new(worker: Arc<WmiWorker>, logger: Arc<Logger>) -> Self {
-        Self { worker, logger }
-    }
-}
-
-impl SystemInfoSource for WindowsSystemInfoSource {
-    fn fetch(&self) -> Result<SystemInfoResponse, String> {
-        match self.worker.query(|connections| {
-            let connection = connections.cimv2()?;
-            fetch_windows_system_info(connection)
-        }) {
-            Ok(info) => Ok(info),
-            Err(error) => map_system_info_error(error, &self.logger),
-        }
-    }
-}
-
-fn map_system_info_error(
-    error: WorkerError,
-    logger: &Logger,
-) -> Result<SystemInfoResponse, String> {
-    log_worker_error(
+) -> WindowsSystemInfoSource {
+    WmiQuerySource::new(
+        worker,
         logger,
-        "wmi",
+        WmiNamespace::Cimv2,
+        fetch_windows_system_info,
+        Some(unavailable_system_info),
         "WMI system info timed out",
         "WMI system info failed",
-        &error,
-    );
-    if error == WorkerError::Timeout {
-        Ok(unavailable_system_info())
-    } else {
-        Err(error.detail())
-    }
+    )
 }
 
 fn unavailable_system_info() -> SystemInfoResponse {
@@ -226,66 +180,6 @@ pub fn map_arch(arch: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::test_support;
-    use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct FakeSource {
-        calls: AtomicUsize,
-        fail_first: bool,
-    }
-
-    impl SystemInfoSource for FakeSource {
-        fn fetch(&self) -> Result<SystemInfoResponse, String> {
-            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if self.fail_first && call == 1 {
-                return Err("WMI unavailable".to_owned());
-            }
-            Ok(sample_response())
-        }
-    }
-
-    fn sample_response() -> SystemInfoResponse {
-        SystemInfoResponse {
-            os_name: "Windows 11 Pro".to_owned(),
-            os_version: "10.0.22631".to_owned(),
-            os_build: "22631".to_owned(),
-            hostname: "DESKTOP-1".to_owned(),
-            uptime_seconds: 1234,
-            arch: "x64".to_owned(),
-            manufacturer: Some("Contoso".to_owned()),
-            system_model: Some("Model X".to_owned()),
-            motherboard_manufacturer: None,
-            motherboard_product: None,
-            installed_ram_bytes: Some(16 * 1024 * 1024 * 1024),
-        }
-    }
-
-    #[test]
-    fn monitor_caches_first_successful_fetch() {
-        let source = Arc::new(FakeSource {
-            calls: AtomicUsize::new(0),
-            fail_first: false,
-        });
-        let monitor = SystemInfoMonitor::new(source.clone());
-        let first = monitor.get_info().unwrap();
-        let second = monitor.get_info().unwrap();
-        assert_eq!(first, sample_response());
-        assert_eq!(second, first);
-        assert_eq!(source.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn monitor_does_not_cache_errors() {
-        let source = Arc::new(FakeSource {
-            calls: AtomicUsize::new(0),
-            fail_first: true,
-        });
-        let monitor = SystemInfoMonitor::new(source.clone());
-        assert_eq!(monitor.get_info().unwrap_err(), "WMI unavailable");
-        assert_eq!(monitor.get_info().unwrap(), sample_response());
-        assert_eq!(source.calls.load(Ordering::SeqCst), 2);
-    }
 
     #[test]
     fn build_system_info_maps_rows_and_fallbacks() {
@@ -348,33 +242,5 @@ mod tests {
         assert_eq!(map_arch("aarch64"), "arm64");
         assert_eq!(map_arch("x86"), "ia32");
         assert_eq!(map_arch("riscv64"), "riscv64");
-    }
-
-    #[test]
-    fn wmi_timeout_returns_unavailable_value_and_logs() {
-        let (logger, path) = test_support::temp_logger("system-info-timeout-test");
-        let info = map_system_info_error(WorkerError::Timeout, &logger).unwrap();
-        assert_eq!(info.os_name, "Windows");
-        assert_eq!(info.os_version, "");
-        assert_eq!(info.manufacturer, None);
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("WMI system info timed out"));
-        assert!(log.contains("timeoutMs"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn wmi_disconnect_returns_error() {
-        let (logger, path) = test_support::temp_logger("system-info-disconnect-test");
-        let error = map_system_info_error(WorkerError::Disconnected, &logger).unwrap_err();
-        assert!(error.contains("disconnected"));
-        let error = map_system_info_error(WorkerError::Failed("access denied".to_owned()), &logger)
-            .unwrap_err();
-        assert_eq!(error, "access denied");
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("WMI system info failed"));
-        assert!(log.contains("worker disconnected"));
-        assert!(log.contains("access denied"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

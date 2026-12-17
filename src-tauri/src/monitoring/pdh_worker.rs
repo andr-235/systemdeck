@@ -1,4 +1,5 @@
 use std::mem::size_of;
+use std::sync::Arc;
 
 use windows::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
@@ -7,7 +8,9 @@ use windows::Win32::System::Performance::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::monitoring::worker::{Worker, WorkerError, ensure_open};
+use crate::monitoring::cache::MonitorSource;
+use crate::monitoring::worker::{Worker, WorkerError, ensure_open, map_worker_error};
+use crate::util::logger::Logger;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdhSample {
@@ -205,39 +208,58 @@ impl Default for Worker<PdhState> {
     }
 }
 
+pub struct PdhQuerySource<T> {
+    worker: Arc<PdhWorker>,
+    logger: Arc<Logger>,
+    read: fn(&PdhWorker) -> Result<T, WorkerError>,
+    timeout_fallback: Option<fn() -> T>,
+    timeout_message: &'static str,
+    failure_message: &'static str,
+}
+
+impl<T> PdhQuerySource<T> {
+    pub fn new(
+        worker: Arc<PdhWorker>,
+        logger: Arc<Logger>,
+        read: fn(&PdhWorker) -> Result<T, WorkerError>,
+        timeout_fallback: Option<fn() -> T>,
+        timeout_message: &'static str,
+        failure_message: &'static str,
+    ) -> Self {
+        Self {
+            worker,
+            logger,
+            read,
+            timeout_fallback,
+            timeout_message,
+            failure_message,
+        }
+    }
+}
+
+impl<T> MonitorSource<T> for PdhQuerySource<T> {
+    fn fetch(&self) -> Result<T, String> {
+        match (self.read)(&self.worker) {
+            Ok(value) => Ok(value),
+            Err(error) => map_worker_error(
+                &self.logger,
+                "pdh",
+                self.timeout_message,
+                self.failure_message,
+                error,
+                self.timeout_fallback,
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use windows::Win32::System::Performance::{
         PDH_CSTATUS_INVALID_DATA, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_0,
     };
     use windows::core::PWSTR;
-
-    #[test]
-    fn timeout_returns_worker_error_without_waiting_for_job() {
-        let worker = PdhWorker::new();
-        let started = std::time::Instant::now();
-        let result = worker.query_with_timeout(
-            |_| {
-                std::thread::sleep(Duration::from_millis(120));
-                Ok(1u32)
-            },
-            Duration::from_millis(10),
-        );
-        assert_eq!(result, Err(WorkerError::Timeout));
-        assert!(started.elapsed() < Duration::from_millis(100));
-    }
-
-    #[test]
-    fn propagates_job_failure() {
-        let worker = PdhWorker::new();
-        let result = worker.query::<u32, _>(|_| Err("PDH unavailable".to_owned()));
-        assert_eq!(
-            result,
-            Err(WorkerError::Failed("PDH unavailable".to_owned()))
-        );
-    }
 
     #[test]
     fn maps_valid_and_invalid_counter_items() {

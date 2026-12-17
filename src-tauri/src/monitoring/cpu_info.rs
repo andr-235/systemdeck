@@ -1,5 +1,4 @@
 use std::mem::size_of;
-use std::sync::Arc;
 
 use serde::Serialize;
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -13,7 +12,7 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::monitoring::cache::CachedSource;
+use crate::monitoring::cache::{CachedMonitor, MonitorSource};
 
 const HEADER_SIZE: usize = size_of::<u32>() + size_of::<u32>();
 
@@ -26,31 +25,11 @@ pub struct CpuInfoResponse {
     pub physical_cores: Option<u32>,
 }
 
-pub trait CpuInfoSource: Send + Sync {
-    fn fetch(&self) -> Result<CpuInfoResponse, String>;
-}
-
-pub struct CpuInfoMonitor {
-    source: Arc<dyn CpuInfoSource>,
-    cache: CachedSource<CpuInfoResponse>,
-}
-
-impl CpuInfoMonitor {
-    pub fn new(source: Arc<dyn CpuInfoSource>) -> Self {
-        Self {
-            source,
-            cache: CachedSource::new(),
-        }
-    }
-
-    pub fn get_info(&self) -> Result<CpuInfoResponse, String> {
-        self.cache.get_or_fetch(|| self.source.fetch())
-    }
-}
+pub type CpuInfoMonitor = CachedMonitor<CpuInfoResponse>;
 
 pub struct WindowsCpuInfoSource;
 
-impl CpuInfoSource for WindowsCpuInfoSource {
+impl MonitorSource<CpuInfoResponse> for WindowsCpuInfoSource {
     fn fetch(&self) -> Result<CpuInfoResponse, String> {
         let model = read_registry_string(
             w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"),
@@ -237,60 +216,17 @@ fn fallback_logical_cores() -> u32 {
     info.dwNumberOfProcessors
 }
 
+/// Logical processor count from the OS, used to normalize process CPU% (#71).
+pub fn system_logical_cores() -> u32 {
+    logical_processor_core_counts()
+        .map(|(_, logical)| logical)
+        .filter(|logical| *logical > 0)
+        .unwrap_or_else(|| fallback_logical_cores().max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct FakeSource {
-        calls: AtomicUsize,
-        fail_first: bool,
-    }
-
-    impl CpuInfoSource for FakeSource {
-        fn fetch(&self) -> Result<CpuInfoResponse, String> {
-            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if self.fail_first && call == 1 {
-                return Err("registry unavailable".to_owned());
-            }
-            Ok(sample_response())
-        }
-    }
-
-    fn sample_response() -> CpuInfoResponse {
-        CpuInfoResponse {
-            model: "Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz".to_owned(),
-            clock_mhz: 3600,
-            logical_cores: 8,
-            physical_cores: Some(8),
-        }
-    }
-
-    #[test]
-    fn monitor_caches_first_successful_fetch() {
-        let source = Arc::new(FakeSource {
-            calls: AtomicUsize::new(0),
-            fail_first: false,
-        });
-        let monitor = CpuInfoMonitor::new(source.clone());
-        let first = monitor.get_info().unwrap();
-        let second = monitor.get_info().unwrap();
-        assert_eq!(first, sample_response());
-        assert_eq!(second, first);
-        assert_eq!(source.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn monitor_does_not_cache_errors() {
-        let source = Arc::new(FakeSource {
-            calls: AtomicUsize::new(0),
-            fail_first: true,
-        });
-        let monitor = CpuInfoMonitor::new(source.clone());
-        assert_eq!(monitor.get_info().unwrap_err(), "registry unavailable");
-        assert_eq!(monitor.get_info().unwrap(), sample_response());
-        assert_eq!(source.calls.load(Ordering::SeqCst), 2);
-    }
 
     #[test]
     fn build_cpu_info_defaults_missing_values_and_preserves_unavailable_physical_cores() {
