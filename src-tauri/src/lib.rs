@@ -1,4 +1,5 @@
 pub mod ipc;
+pub mod monitoring;
 pub mod security;
 pub mod util;
 
@@ -18,8 +19,11 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .manage(state)
+        .manage(ipc::live::LiveRuntime::new())
         .invoke_handler(tauri::generate_handler![
             ipc::ping::ping,
+            ipc::live::live_subscribe,
+            ipc::live::live_unsubscribe,
             ipc::smoke::smoke_report
         ])
         .setup(move |app| {

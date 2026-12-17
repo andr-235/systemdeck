@@ -110,7 +110,8 @@ child.on('close', (code) => {
     typeof result === 'object' &&
     result.hasApi === true &&
     result.pingOk === true &&
-    result.storageOk === true;
+    result.storageOk === true &&
+    result.liveOk === true;
   cleanup();
   if (!ok) fail(`required checks failed (exit=${code})`);
   console.log('SMOKE: PASS');

@@ -1,3 +1,4 @@
+pub mod live;
 pub mod ping;
 pub mod result;
 pub mod smoke;
