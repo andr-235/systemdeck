@@ -34,35 +34,35 @@ tags: [feature, migration, architecture, tauri, rust, ipc]
 
 - GOAL-001: Тикет #91 — Tauri shell, IPC-обёртка, Application API Adapter, ping, Application Log, гейты, smoke, CI
 
-| Task | Description | Completed | Date |
-|------|-------------|-----------|------|
-| TASK-001 | Крейт `src-tauri` (`main.rs`/`lib.rs`, `tauri.conf.json`, capabilities `core:default`, харденинг окна через `WebviewWindowBuilder::from_config` + `create: false`, иконки), `vite.config.ts` renderer, `rust-toolchain.toml`, `src-tauri/rustfmt.toml`, скрипты `dev`/`build`/`build:unpack`/`build:win`/`smoke` + Electron-суффиксы, `check:rust`, `.github/workflows/ci.yml`. | | |
-| TASK-002 | Shared (`channels.ts` snake_case, `SHARED_CONTRACT_VERSION = 'sd-026'`, scope `'renderer'`), адаптер `src/renderer/src/applicationApi.ts` + тесты, подключение адаптера в `main.tsx`; legacy Electron остаётся зелёным. | | |
-| TASK-003 | Rust: `ipc/` обёртка (`IpcResult`, `IpcError`, rate-limit 20/с, `with_safe_handler`), команда `ping`, `util/logger.rs` (JSON-lines, redaction, ротация, путь `%LOCALAPPDATA%\com.systemdeck.app\logs\systemdeck.log`), smoke-режим (`SYSTEMDECK_SMOKE=1`, `SYSTEMDECK_SMOKE_RESULT`, команда `smoke_report`), `scripts/smoke-tauri.mjs`; переписать `scripts/check-boundaries.mjs` по ADR 0020. | | |
+| Task     | Description                                                                                                                                                                                                                                                                                                                                                                                     | Completed | Date       |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| TASK-001 | Крейт `src-tauri` (`main.rs`/`lib.rs`, `tauri.conf.json`, capabilities `core:default`, харденинг окна через `WebviewWindowBuilder::from_config` + `create: false`, иконки), `vite.config.ts` renderer, `rust-toolchain.toml`, `src-tauri/rustfmt.toml`, скрипты `dev`/`build`/`build:unpack`/`build:win`/`smoke` + Electron-суффиксы, `check:rust`, `.github/workflows/ci.yml`.                 | [x]       | 2026-12-17 |
+| TASK-002 | Shared (`channels.ts` snake_case, `SHARED_CONTRACT_VERSION = 'sd-026'`, scope `'renderer'`), адаптер `src/renderer/src/applicationApi.ts` + тесты, подключение адаптера в `main.tsx`; legacy Electron остаётся зелёным.                                                                                                                                                                         | [x]       | 2026-12-17 |
+| TASK-003 | Rust: `ipc/` обёртка (`IpcResult`, `IpcError`, rate-limit 20/с, `with_safe_handler`), команда `ping`, `util/logger.rs` (JSON-lines, redaction, ротация, путь `%LOCALAPPDATA%\com.systemdeck.app\logs\systemdeck.log`), smoke-режим (`SYSTEMDECK_SMOKE=1`, `SYSTEMDECK_SMOKE_RESULT`, команда `smoke_report`), `scripts/smoke-tauri.mjs`; переписать `scripts/check-boundaries.mjs` по ADR 0020. | [x]       | 2026-12-17 |
 
 ### Implementation Phase 2
 
 - GOAL-002: Тикет #92 — System Information и CPU Info из Rust-ядра
 
-| Task | Description | Completed | Date |
-|------|-------------|-----------|------|
-| TASK-004 | Rust-модули System Info (WMI `Win32_OperatingSystem`/`Win32_ComputerSystem`/`Win32_BaseBoard` + hostname/uptime/arch) и CPU Info (реестр `ProcessorNameString`/`~MHz`, `GetLogicalProcessorInformationEx`), кэш на сессию, trait-границы и inline-тесты, команды `system_info`/`cpu_info`, serde-зеркала, smoke проверяет форму ответов. | | |
+| Task     | Description                                                                                                                                                                                                                                                                                                                              | Completed | Date |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| TASK-004 | Rust-модули System Info (WMI `Win32_OperatingSystem`/`Win32_ComputerSystem`/`Win32_BaseBoard` + hostname/uptime/arch) и CPU Info (реестр `ProcessorNameString`/`~MHz`, `GetLogicalProcessorInformationEx`), кэш на сессию, trait-границы и inline-тесты, команды `system_info`/`cpu_info`, serde-зеркала, smoke проверяет форму ответов. |           |      |
 
 ### Implementation Phase 3
 
 - GOAL-003: Тикет #93 — Live Snapshot CPU/RAM через Live Subscription
 
-| Task | Description | Completed | Date |
-|------|-------------|-----------|------|
-| TASK-005 | Rust: CPU Snapshot (`NtQuerySystemInformation(SystemProcessorPerformanceInformation)`), Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`), дельта CPU и swap-формула 1:1, планировщик Main с паузой при скрытии окна (факты #85), команды `live_subscribe`/`live_unsubscribe`, push `systemdeck:push:live:snapshot`, serde-зеркало, тесты с fake clock, smoke проверяет форму Live Snapshot. | | |
+| Task     | Description                                                                                                                                                                                                                                                                                                                                                                                       | Completed | Date |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| TASK-005 | Rust: CPU Snapshot (`NtQuerySystemInformation(SystemProcessorPerformanceInformation)`), Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`), дельта CPU и swap-формула 1:1, планировщик Main с паузой при скрытии окна (факты #85), команды `live_subscribe`/`live_unsubscribe`, push `systemdeck:push:live:snapshot`, serde-зеркало, тесты с fake clock, smoke проверяет форму Live Snapshot. |           |      |
 
 ### Implementation Phase 4
 
 - GOAL-004: Тикет #94 — Репортинг ошибок Renderer в Application Log
 
-| Task | Description | Completed | Date |
-|------|-------------|-----------|------|
-| TASK-006 | Rust-команда `report_renderer_error` (валидация `scope: 'renderer'`, запись message/stack/componentStack в Application Log с redaction, ошибка записи не ломает ответ), serde-зеркало, inline-тесты; ErrorBoundary работает через адаптер без изменений тестов. | | |
+| Task     | Description                                                                                                                                                                                                                                                     | Completed | Date |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| TASK-006 | Rust-команда `report_renderer_error` (валидация `scope: 'renderer'`, запись message/stack/componentStack в Application Log с redaction, ошибка записи не ломает ответ), serde-зеркало, inline-тесты; ErrorBoundary работает через адаптер без изменений тестов. |           |      |
 
 ## 3. Alternatives
 

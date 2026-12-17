@@ -11,7 +11,7 @@ export type PingResponse = {
 };
 
 export type ReportRendererErrorRequest = {
-  scope: 'renderer' | 'preload';
+  scope: 'renderer';
   message: string;
   stack?: string;
   componentStack?: string;

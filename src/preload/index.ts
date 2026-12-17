@@ -110,7 +110,7 @@ if (process.contextIsolated) {
     try {
       const { message, stack } = toErrorParts(error);
       void ipcRenderer.invoke(IPC_CHANNELS.reportRendererError, {
-        scope: 'preload' as const,
+        scope: 'renderer',
         message: `preload expose failed: ${message}`,
         stack,
       });

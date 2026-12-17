@@ -12,6 +12,9 @@ export default tseslint.config(
       'node_modules/**',
       'package-lock.json',
       'pnpm-lock.yaml',
+      'src-tauri/target/**',
+      'src-tauri/gen/**',
+      'src-tauri/icons/**',
     ],
   },
   eslint.configs.recommended,
@@ -57,6 +60,38 @@ export default tseslint.config(
           patterns: [
             { group: ['electron/*'], message: 'Renderer must not import electron.' },
             { group: ['node:*'], message: 'Renderer must not import Node.js APIs.' },
+            {
+              group: ['@tauri-apps/*'],
+              message: 'Renderer must not import @tauri-apps/*. Use window.api via Shared.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/renderer/src/applicationApi.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'Application API Adapter must not import React.' },
+            { name: 'react-dom', message: 'Application API Adapter must not import React.' },
+            { name: 'electron', message: 'Application API Adapter must not import Electron.' },
+          ],
+          patterns: [
+            { group: ['react/*'], message: 'Application API Adapter must not import React.' },
+            { group: ['electron/*'], message: 'Application API Adapter must not import Electron.' },
+            { group: ['node:*'], message: 'Application API Adapter must not import Node.js APIs.' },
+            {
+              group: ['@electron-toolkit/*'],
+              message: 'Application API Adapter must not import Electron toolkit.',
+            },
+            {
+              group: ['@tauri-apps/plugin-*'],
+              message: 'Application API Adapter must not import Tauri JS plugins.',
+            },
           ],
         },
       ],
@@ -77,6 +112,10 @@ export default tseslint.config(
           patterns: [
             { group: ['electron/*'], message: 'Shared must not import electron.' },
             { group: ['node:*'], message: 'Shared must not import Node.js APIs.' },
+            {
+              group: ['@tauri-apps/*'],
+              message: 'Shared must not import @tauri-apps/*. Keep Shared runtime-free.',
+            },
           ],
         },
       ],

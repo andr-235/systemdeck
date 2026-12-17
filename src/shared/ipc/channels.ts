@@ -1,24 +1,24 @@
 export const IPC_CHANNELS = {
-  ping: 'systemdeck:ping',
-  reportRendererError: 'systemdeck:renderer-error',
-  cpuInfo: 'systemdeck:cpu:info',
-  systemInfo: 'systemdeck:system:info',
-  gpuInfo: 'systemdeck:gpu:info',
-  liveSubscribe: 'systemdeck:live:subscribe',
-  liveUnsubscribe: 'systemdeck:live:unsubscribe',
-  processTerminate: 'systemdeck:process:terminate',
-  storageScanStart: 'systemdeck:storage:scan:start',
-  storageScanGet: 'systemdeck:storage:scan:get',
-  storageScanCancel: 'systemdeck:storage:scan:cancel',
-  cleanerPreview: 'systemdeck:cleaner:preview',
-  cleanerDelete: 'systemdeck:cleaner:delete',
-  cleanerCancel: 'systemdeck:cleaner:cancel',
+  ping: 'ping',
+  reportRendererError: 'report_renderer_error',
+  cpuInfo: 'cpu_info',
+  systemInfo: 'system_info',
+  gpuInfo: 'gpu_info',
+  liveSubscribe: 'live_subscribe',
+  liveUnsubscribe: 'live_unsubscribe',
+  processTerminate: 'process_terminate',
+  storageScanStart: 'storage_scan_start',
+  storageScanGet: 'storage_scan_get',
+  storageScanCancel: 'storage_scan_cancel',
+  cleanerPreview: 'cleaner_preview',
+  cleanerDelete: 'cleaner_delete',
+  cleanerCancel: 'cleaner_cancel',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
 /**
- * Push-каналы Main → Renderer (webContents.send / ipcRenderer.on).
+ * Push-каналы Main → Renderer (Tauri events / legacy Electron webContents.send).
  * Отделены от IPC_CHANNELS, т.к. это не request/response-каналы,
  * а однонаправленные события с батчами Live/Process Snapshot (ADR 0008).
  */

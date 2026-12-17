@@ -12,7 +12,7 @@ export default defineConfig({
   },
   test: {
     globals: true,
-    exclude: ['node_modules/**', 'out/**', 'dist/**', 'coverage/**'],
+    exclude: ['node_modules/**', 'out/**', 'dist/**', 'coverage/**', 'src-tauri/**'],
     coverage: {
       provider: 'v8',
       exclude: ['out/**', 'dist/**', 'coverage/**', 'node_modules/**', '**/*.d.ts', 'scripts/**'],

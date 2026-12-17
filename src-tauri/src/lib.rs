@@ -1,0 +1,56 @@
+pub mod ipc;
+pub mod security;
+pub mod util;
+
+use std::sync::Arc;
+
+use tauri::WebviewWindowBuilder;
+use tauri::webview::{NewWindowResponse, PermissionResponse};
+
+use crate::ipc::wrapper::AppState;
+use crate::security::navigation::is_allowed_url;
+use crate::util::logger;
+
+pub fn run() {
+    let logger = logger::global_logger();
+    let state = AppState::new(Arc::clone(&logger));
+    let smoke = ipc::smoke::smoke_enabled();
+
+    let builder = tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            ipc::ping::ping,
+            ipc::smoke::smoke_report
+        ])
+        .setup(move |app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("main window config is missing"))?;
+            let allow_dev = cfg!(debug_assertions);
+            let mut window_builder = WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_navigation(move |url| is_allowed_url(url, allow_dev))
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_download(|_, _| false)
+                .on_permission_request(|_, _| PermissionResponse::Deny);
+            if smoke {
+                window_builder =
+                    window_builder.initialization_script(ipc::smoke::smoke_probe_script());
+            }
+            window_builder.build()?;
+            logger.info(
+                "main",
+                "window ready",
+                Some(&serde_json::json!({ "label": config.label, "smoke": smoke })),
+            );
+            Ok(())
+        });
+
+    builder
+        .run(tauri::generate_context!())
+        .expect("error while running SystemDeck");
+}
