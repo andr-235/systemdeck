@@ -4,13 +4,13 @@ version: 1.0
 date_created: 2026-12-17
 last_updated: 2026-12-17
 owner: systemdeck-agent
-status: 'In progress'
+status: 'Completed'
 tags: [feature, migration, architecture, tauri, rust, ipc]
 ---
 
 # Introduction
 
-![Status: In progress](https://img.shields.io/badge/status-In%20progress-yellow)
+![Status: Completed](https://img.shields.io/badge/status-Completed-brightgreen)
 
 Реализация первого (инфраструктурного) вертикального среза миграции SystemDeck с Electron на Tauri 2 + Rust в рамках карты #72 и плана `plan/process-tauri-migration-slices-1.md` (фаза 1). Спецификация — issue #90, тикеты — #91 (Tauri shell, IPC-обёртка, Application API Adapter, ping, Application Log, гейты, smoke, CI), #92 (System Information и CPU Info), #93 (Live Subscription CPU/RAM), #94 (репортинг ошибок Renderer). Один PR закрывает #90–#94; Electron-слой остаётся legacy и запускаемым.
 
@@ -44,25 +44,25 @@ tags: [feature, migration, architecture, tauri, rust, ipc]
 
 - GOAL-002: Тикет #92 — System Information и CPU Info из Rust-ядра
 
-| Task     | Description                                                                                                                                                                                                                                                                                                                              | Completed | Date |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
-| TASK-004 | Rust-модули System Info (WMI `Win32_OperatingSystem`/`Win32_ComputerSystem`/`Win32_BaseBoard` + hostname/uptime/arch) и CPU Info (реестр `ProcessorNameString`/`~MHz`, `GetLogicalProcessorInformationEx`), кэш на сессию, trait-границы и inline-тесты, команды `system_info`/`cpu_info`, serde-зеркала, smoke проверяет форму ответов. |           |      |
+| Task     | Description                                                                                                                                                                                                                                                                                                                              | Completed | Date       |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| TASK-004 | Rust-модули System Info (WMI `Win32_OperatingSystem`/`Win32_ComputerSystem`/`Win32_BaseBoard` + hostname/uptime/arch) и CPU Info (реестр `ProcessorNameString`/`~MHz`, `GetLogicalProcessorInformationEx`), кэш на сессию, trait-границы и inline-тесты, команды `system_info`/`cpu_info`, serde-зеркала, smoke проверяет форму ответов. | [x]       | 2026-12-17 |
 
 ### Implementation Phase 3
 
 - GOAL-003: Тикет #93 — Live Snapshot CPU/RAM через Live Subscription
 
-| Task     | Description                                                                                                                                                                                                                                                                                                                                                                                       | Completed | Date |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
-| TASK-005 | Rust: CPU Snapshot (`NtQuerySystemInformation(SystemProcessorPerformanceInformation)`), Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`), дельта CPU и swap-формула 1:1, планировщик Main с паузой при скрытии окна (факты #85), команды `live_subscribe`/`live_unsubscribe`, push `systemdeck:push:live:snapshot`, serde-зеркало, тесты с fake clock, smoke проверяет форму Live Snapshot. |           |      |
+| Task     | Description                                                                                                                                                                                                                                                                                                                                                                                       | Completed | Date       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| TASK-005 | Rust: CPU Snapshot (`NtQuerySystemInformation(SystemProcessorPerformanceInformation)`), Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`), дельта CPU и swap-формула 1:1, планировщик Main с паузой при скрытии окна (факты #85), команды `live_subscribe`/`live_unsubscribe`, push `systemdeck:push:live:snapshot`, serde-зеркало, тесты с fake clock, smoke проверяет форму Live Snapshot. | [x]       | 2026-12-17 |
 
 ### Implementation Phase 4
 
 - GOAL-004: Тикет #94 — Репортинг ошибок Renderer в Application Log
 
-| Task     | Description                                                                                                                                                                                                                                                     | Completed | Date |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---- |
-| TASK-006 | Rust-команда `report_renderer_error` (валидация `scope: 'renderer'`, запись message/stack/componentStack в Application Log с redaction, ошибка записи не ломает ответ), serde-зеркало, inline-тесты; ErrorBoundary работает через адаптер без изменений тестов. |           |      |
+| Task     | Description                                                                                                                                                                                                                                                     | Completed | Date       |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| TASK-006 | Rust-команда `report_renderer_error` (валидация `scope: 'renderer'`, запись message/stack/componentStack в Application Log с redaction, ошибка записи не ломает ответ), serde-зеркало, inline-тесты; ErrorBoundary работает через адаптер без изменений тестов. | [x]       | 2026-12-17 |
 
 ## 3. Alternatives
 
