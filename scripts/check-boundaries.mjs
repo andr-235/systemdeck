@@ -208,6 +208,20 @@ for (const file of rustFiles) {
   }
 }
 
+// 6. Storage core: ADR 0019 forbids FileType::is_symlink, file_type() and canonicalize
+// in production code (any reparse point is detected via raw FILE_ATTRIBUTE_REPARSE_POINT).
+const storageDir = join(TAURI_SRC_DIR, 'storage');
+for (const file of collectFiles(storageDir, ['.rs'])) {
+  const production = readFileSync(file, 'utf8').split('#[cfg(test)]')[0];
+  const rel = relative(ROOT, file).replaceAll('\\', '/');
+  for (const forbidden of ['file_type(', 'is_symlink(', 'canonicalize(']) {
+    if (production.includes(forbidden)) {
+      fail(`${rel}: ADR 0019 forbids '${forbidden}' in storage core`);
+      errors++;
+    }
+  }
+}
+
 if (errors > 0) {
   console.error(`[check:boundaries] FAILED with ${errors} violation(s)`);
   process.exit(1);
