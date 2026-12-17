@@ -45,13 +45,93 @@ const SMOKE_PROBE_TEMPLATE: &str = r#"
     typeof info.clockMhz === 'number' &&
     typeof info.logicalCores === 'number' &&
     nullableNumber(info.physicalCores);
+  const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+  const isNullableNumber = (value) => value === null || isFiniteNumber(value);
+  const isValidLiveSnapshot = (snapshot) => {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+    if (!isFiniteNumber(snapshot.timestamp)) return false;
+    const cpu = snapshot.cpu;
+    if (!cpu || typeof cpu !== 'object') return false;
+    if (!isNullableNumber(cpu.overall)) return false;
+    if (!Array.isArray(cpu.perCore) || !cpu.perCore.every(isNullableNumber)) return false;
+    const memory = snapshot.memory;
+    if (!memory || typeof memory !== 'object') return false;
+    if (!isNullableNumber(memory.total) ||
+        !isNullableNumber(memory.used) ||
+        !isNullableNumber(memory.available) ||
+        !isNullableNumber(memory.percent)) return false;
+    const swap = memory.swap;
+    if (swap !== null) {
+      if (!swap || typeof swap !== 'object') return false;
+      if (!isFiniteNumber(swap.total) ||
+          !isFiniteNumber(swap.used) ||
+          !isFiniteNumber(swap.percent)) return false;
+    }
+    return Array.isArray(snapshot.disks) &&
+      Array.isArray(snapshot.network) &&
+      Array.isArray(snapshot.gpu) &&
+      Array.isArray(snapshot.temperatures);
+  };
+  const checkLive = async (api) => {
+    if (!api ||
+        !api.live ||
+        typeof api.live.subscribe !== 'function' ||
+        typeof api.live.unsubscribe !== 'function' ||
+        typeof api.onLiveSnapshot !== 'function') {
+      return false;
+    }
+    let resolveSnapshot = null;
+    const snapshotPromise = new Promise((resolve) => {
+      resolveSnapshot = resolve;
+    });
+    let listenerUnsubscribe = null;
+    let timeoutId = null;
+    try {
+      listenerUnsubscribe = api.onLiveSnapshot((snapshot) => {
+        if (resolveSnapshot) {
+          const resolve = resolveSnapshot;
+          resolveSnapshot = null;
+          resolve(snapshot);
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const result = await api.live.subscribe({ intervalMs: 500 });
+      if (!result || result.ok !== true || !result.data || result.data.intervalMs !== 500) {
+        return false;
+      }
+      const snapshot = await Promise.race([
+        snapshotPromise,
+        new Promise((resolve) => {
+          timeoutId = setTimeout(() => resolve(null), 5000);
+        }),
+      ]);
+      return isValidLiveSnapshot(snapshot);
+    } catch (_) {
+      return false;
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (typeof listenerUnsubscribe === 'function') {
+        try { listenerUnsubscribe(); } catch (_) {}
+      }
+      try {
+        await api.live.unsubscribe();
+      } catch (_) {}
+    }
+  };
   const startedAt = Date.now();
   const timer = setInterval(async () => {
     const api = window.api;
     if (!api) {
       if (Date.now() - startedAt > 15000) {
         clearInterval(timer);
-        finish({ hasApi: false, pingOk: false, storageOk: false, systemOk: false, cpuOk: false });
+        finish({
+          hasApi: false,
+          pingOk: false,
+          storageOk: false,
+          systemOk: false,
+          cpuOk: false,
+          liveOk: false
+        });
       }
       return;
     }
@@ -78,12 +158,14 @@ const SMOKE_PROBE_TEMPLATE: &str = r#"
         cpuOk = !!(cpu && cpu.ok === true && hasCpuInfoShape(cpu.data));
       }
     } catch (_) {}
+    const liveOk = await checkLive(api);
     finish({
       hasApi: true,
       pingOk: pingOk,
       storageOk: storageOk,
       systemOk: systemOk,
-      cpuOk: cpuOk
+      cpuOk: cpuOk,
+      liveOk: liveOk
     });
   }, 50);
 })();
@@ -170,6 +252,12 @@ mod tests {
         assert!(script.contains("cpuOk"));
         assert!(script.contains("installedRamBytes"));
         assert!(script.contains("physicalCores"));
+        assert!(script.contains("onLiveSnapshot"));
+        assert!(script.contains("live.subscribe"));
+        assert!(script.contains("live.unsubscribe"));
+        assert!(script.contains("liveOk"));
+        assert!(script.contains("perCore"));
+        assert!(script.contains("temperatures"));
     }
 
     #[test]

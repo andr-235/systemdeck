@@ -19,10 +19,13 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .manage(state)
+        .manage(ipc::live::LiveRuntime::new())
         .invoke_handler(tauri::generate_handler![
             ipc::ping::ping,
             ipc::cpu_info::cpu_info,
             ipc::system_info::system_info,
+            ipc::live::live_subscribe,
+            ipc::live::live_unsubscribe,
             ipc::smoke::smoke_report
         ])
         .setup(move |app| {

@@ -112,7 +112,8 @@ child.on('close', (code) => {
     result.pingOk === true &&
     result.storageOk === true &&
     result.systemOk === true &&
-    result.cpuOk === true;
+    result.cpuOk === true &&
+    result.liveOk === true;
   cleanup();
   if (!ok) fail(`required checks failed (exit=${code})`);
   console.log('SMOKE: PASS');

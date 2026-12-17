@@ -5,7 +5,6 @@ use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
@@ -103,6 +102,10 @@ impl AppState {
         &self.logger
     }
 
+    pub fn logger_arc(&self) -> Arc<Logger> {
+        Arc::clone(&self.logger)
+    }
+
     pub fn system_info_monitor(&self) -> &SystemInfoMonitor {
         &self.system_info_monitor
     }
@@ -121,10 +124,7 @@ impl AppState {
 }
 
 pub fn system_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
+    crate::util::time::now_epoch_ms()
 }
 
 type HandlerOutcome<T> = Result<Result<T, HandlerError>, Box<dyn Any + Send>>;
