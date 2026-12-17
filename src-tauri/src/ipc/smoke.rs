@@ -84,6 +84,12 @@ mod tests {
         assert!(script.contains("getScanResult"));
         assert!(script.contains("cancelScan"));
         assert!(script.contains("onScanProgress"));
+        assert!(script.contains("isValidScanResult"));
+        assert!(script.contains("hasDirectoryNodeShape"));
+        assert!(script.contains("storageGetOk"));
+        assert!(script.contains("storageValidationOk"));
+        assert!(script.contains("storageCancelOk"));
+        assert!(script.contains("SCAN_NOT_ACTIVE"));
         assert!(script.contains("matched === true"));
         assert!(script.contains("system.getInfo"));
         assert!(script.contains("cpu.getInfo"));

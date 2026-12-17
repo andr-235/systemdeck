@@ -100,6 +100,111 @@
     isFiniteNumber(snapshot.timestamp) &&
     Array.isArray(snapshot.processes) &&
     snapshot.processes.every(hasProcessEntryShape);
+  const fileTypeCategories = [
+    'Documents',
+    'Images',
+    'Video',
+    'Audio',
+    'Archives',
+    'Installers',
+    'Code',
+    'System',
+    'Other',
+  ];
+  const isFileTypeCategory = (value) =>
+    typeof value === 'string' && fileTypeCategories.includes(value);
+  const hasLargestFileShape = (entry) =>
+    !!entry &&
+    typeof entry === 'object' &&
+    typeof entry.path === 'string' &&
+    typeof entry.name === 'string' &&
+    isFiniteNumber(entry.sizeBytes) &&
+    isFileTypeCategory(entry.category);
+  const hasFileTypeTotalShape = (entry) =>
+    !!entry &&
+    typeof entry === 'object' &&
+    isFileTypeCategory(entry.category) &&
+    isFiniteNumber(entry.sizeBytes) &&
+    isFiniteNumber(entry.fileCount);
+  const hasDirectoryNodeShape = (node, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 64) return false;
+    return (
+      typeof node.name === 'string' &&
+      typeof node.path === 'string' &&
+      isFiniteNumber(node.sizeBytes) &&
+      isFiniteNumber(node.filesBytes) &&
+      isFiniteNumber(node.fileCount) &&
+      typeof node.inaccessible === 'boolean' &&
+      Array.isArray(node.children) &&
+      node.children.every((child) => hasDirectoryNodeShape(child, depth + 1))
+    );
+  };
+  const isValidScanResult = (result) =>
+    !!result &&
+    typeof result === 'object' &&
+    typeof result.volumeId === 'string' &&
+    isFiniteNumber(result.timestamp) &&
+    isFiniteNumber(result.durationMs) &&
+    isFiniteNumber(result.totalBytes) &&
+    isFiniteNumber(result.fileCount) &&
+    isFiniteNumber(result.inaccessibleDirectories) &&
+    hasDirectoryNodeShape(result.tree) &&
+    Array.isArray(result.largestFiles) &&
+    result.largestFiles.every(hasLargestFileShape) &&
+    Array.isArray(result.typeTotals) &&
+    result.typeTotals.every(hasFileTypeTotalShape);
+  const isFailureCode = (result, code) =>
+    !!result &&
+    result.ok === false &&
+    !!result.error &&
+    result.error.code === code &&
+    !('stack' in result.error);
+  const checkStorageGet = async (api) => {
+    if (!api || !api.storage || typeof api.storage.getScanResult !== 'function') {
+      return false;
+    }
+    try {
+      const result = await api.storage.getScanResult('C:');
+      return (
+        !!result &&
+        result.ok === true &&
+        (result.data === null || isValidScanResult(result.data))
+      );
+    } catch (_) {
+      return false;
+    }
+  };
+  const checkStorageValidation = async (api) => {
+    if (
+      !api ||
+      !api.storage ||
+      typeof api.storage.getScanResult !== 'function' ||
+      typeof api.storage.startScan !== 'function'
+    ) {
+      return false;
+    }
+    try {
+      const getInvalid = await api.storage.getScanResult('invalid');
+      const startInvalid = await api.storage.startScan({ volumeId: 'invalid' });
+      return (
+        isFailureCode(getInvalid, 'VALIDATION_FAILED') &&
+        isFailureCode(startInvalid, 'VALIDATION_FAILED')
+      );
+    } catch (_) {
+      return false;
+    }
+  };
+  const checkStorageCancel = async (api) => {
+    if (!api || !api.storage || typeof api.storage.cancelScan !== 'function') {
+      return false;
+    }
+    try {
+      const result = await api.storage.cancelScan();
+      return isFailureCode(result, 'SCAN_NOT_ACTIVE');
+    } catch (_) {
+      return false;
+    }
+  };
   const isValidLiveSnapshot = (snapshot) => {
     if (!snapshot || typeof snapshot !== 'object') return false;
     if (!isFiniteNumber(snapshot.timestamp)) return false;
@@ -265,6 +370,9 @@
           hasApi: false,
           pingOk: false,
           storageOk: false,
+          storageGetOk: false,
+          storageValidationOk: false,
+          storageCancelOk: false,
           systemOk: false,
           cpuOk: false,
           gpuOk: false,
@@ -277,6 +385,9 @@
     }
     clearInterval(timer);
     const storageOk = hasStorageShape(api);
+    const storageGetOk = await checkStorageGet(api);
+    const storageValidationOk = await checkStorageValidation(api);
+    const storageCancelOk = await checkStorageCancel(api);
     let pingOk = false;
     try {
       if (typeof api.ping === 'function') {
@@ -312,6 +423,9 @@
       hasApi: true,
       pingOk: pingOk,
       storageOk: storageOk,
+      storageGetOk: storageGetOk,
+      storageValidationOk: storageValidationOk,
+      storageCancelOk: storageCancelOk,
       systemOk: systemOk,
       cpuOk: cpuOk,
       gpuOk: gpuOk,
