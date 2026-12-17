@@ -1,0 +1,19 @@
+{
+  "name": "sd-tauri-windows-spike",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "build:web": "vite build",
+    "probe": "npm run build:web && cargo build --manifest-path src-tauri/Cargo.toml && node scripts/run-probe.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.1.1",
+    "vite": "^7.2.6"
+  }
+}

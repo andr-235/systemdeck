@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "sd-tauri-windows-spike",
+  "version": "0.0.1",
+  "identifier": "com.systemdeck.prototype.spike",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "SystemDeck Tauri/Windows spike (PROTOTYPE)",
+        "width": 760,
+        "height": 560,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}
