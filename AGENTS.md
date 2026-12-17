@@ -29,6 +29,9 @@
   а не по памяти.
 - Scope задачи расширяй только с обоснованием в PR.
 - Противоречие с ADR сначала фиксируй (issue/PR), затем решай.
+- Поиск по репозиторию — встроенные `grep`/`glob`; в PowerShell
+  `Select-String` не принимает `-Recurse` — используй
+  `Get-ChildItem -Recurse | Select-String`.
 
 ## Архитектура
 
@@ -37,9 +40,12 @@
 взаимодействие и визуализация; **Shared** — типизированные контракты и
 константы без runtime-зависимостей от Tauri/Electron/Node; **Application API
 Adapter** (`src/renderer/src/applicationApi.ts`) — единственный TS-модуль с
-`@tauri-apps/api`, выставляет `window.api: AppAPI`. Слой Preload упразднён;
-Electron-слой (`src/main`, `src/preload`) — legacy до удаления, новые фичи в
-нём не ведутся.
+`@tauri-apps/api`, выставляет `window.api: AppAPI`. Слой Preload упразднён.
+
+Electron-слой (`src/main`, `src/preload`) **заморожен** до удаления: только
+удаление файлов или исправление блокирующего бага по прямому указанию.
+Рефакторинг, чистка дублей, форматирование и lint-правки — только в
+`src-tauri`, `src/renderer`, `src/shared`.
 
 Правила границ:
 
@@ -61,6 +67,8 @@ Electron-слой (`src/main`, `src/preload`) — legacy до удаления, 
   модулях; данные, обработка, состояние и визуализация живут раздельно.
 - Универсальные модули с несвязанными функциями и дублирование существующих
   реализаций — признак того, что структура требует пересмотра.
+- Дубли устраняй в рантайм-коде; type-only таблицы контрактов не усложняй
+  ради `jscpd` — структурный self-overlap фиксируй как оговорку в PR.
 - Абстракции вводи только под конкретное текущее использование.
 - Реэкспорт через barrel `index.ts` не используй: импорты идут по путям файлов.
 - Публичные контракты сохраняй при рефакторинге, если их изменение не
@@ -139,7 +147,10 @@ Electron-слой (`src/main`, `src/preload`) — legacy до удаления, 
 - Тесты не удаляй и не ослабляй ради зелёного результата.
 
 Основная проверка — `npm run check` (lint, format, boundaries, file-size,
-typecheck, test, `check:rust`: rustfmt + clippy + cargo test). При изменениях в
+typecheck, test, `check:rust`: rustfmt + clippy + cargo test). Дубли проверяй
+локальным `npm run check:duplicates` (активные слои `src/renderer` и
+`src/shared`; `-- --all` — весь `src`, `-- --tests` — с тестами; в `check` не
+входит, т.к. `jscpd` не в зависимостях). При изменениях в
 Main (Rust), Application API Adapter, IPC или запуске Tauri/Electron
 дополнительно выполняй `npm run smoke`. Если проверку выполнить нельзя —
 укажи причину; результаты незапущенных проверок не выдавай за фактические.

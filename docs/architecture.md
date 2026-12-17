@@ -1,13 +1,13 @@
 # Архитектура Tauri + Rust (Main / Renderer / Shared)
 
-Целевые границы слоёв SystemDeck после миграции с Electron на Tauri 2 + Rust (карта #72, ADR 0020/0021). Electron-слой (`src/main`, `src/preload`, electron-vite, electron-builder) остаётся в репозитории как legacy до паритета и удаляется; новые фичи в нём не ведутся.
+Целевые границы слоёв SystemDeck после миграции с Electron на Tauri 2 + Rust (карта #72, ADR 0020/0021). Electron-слой (`src/main`, `src/preload`, electron-vite, electron-builder) остаётся в репозитории как legacy до паритета и удаляется; слой **заморожен**: правки — только удаление или исправление блокирующего бага по прямому указанию, рефакторинг/чистка дублей/форматирование/lint — в `src-tauri`, `src/renderer`, `src/shared`.
 
 ## Слои
 
 - **Main** (`src-tauri/`) — Rust-ядро: владеет ОС, Tauri runtime, командами, мониторингом, Storage Scan, Cleaner и Application Log. Единственный слой с Privileged API (`tauri`, Win32, WMI, PDH, ФС, shell).
 - **Renderer** (`src/renderer/`) — React UI без доступа к ОС и Tauri runtime. Импортирует только `Shared` и свой код; к системе — только через `window.api`.
 - **Shared** (`src/shared/`) — кросс-слойные контракты: `type`/`interface`, `const` литералы и чистые хелперы без runtime-зависимостей от `@tauri-apps/*`, Electron и Node.
-- **Application API Adapter** (`src/renderer/src/applicationApi.ts`) — единственный TS-модуль, импортирующий `@tauri-apps/api`; вызывает `invoke`/`listen` и выставляет `window.api: AppAPI`. Заменяет слой Preload (Preload в Tauri отсутствует; Electron-`src/preload` — legacy до удаления).
+- **Application API Adapter** (`src/renderer/src/applicationApi.ts`) — единственный TS-модуль, импортирующий `@tauri-apps/api`; вызывает `invoke`/`listen` и выставляет `window.api: AppAPI`. Заменяет слой Preload (Preload в Tauri отсутствует; Electron-`src/preload` — замороженный legacy до удаления).
 - **Rust-форма.** Один крейт `src-tauri` с модулями зеркально бывшему `src/main` (`ipc/`, `monitoring/`, `storage/`, `cleaner/`, `system/`, `security/`, `util/`). `main.rs` — только запуск, `lib.rs` — builder; чистая логика не зависит от крейта `tauri` (trait-границы для ФС/Shell/времени, `cargo test` без GUI).
 
 ## Граф зависимостей
@@ -79,6 +79,7 @@ Enforcement: `scripts/check-boundaries.mjs` переписывается на э
 npm run lint              # eslint flat, no-restricted-imports
 npm run format:check      # prettier --check
 npm run check:boundaries  # границы слоёв
+npm run check:duplicates  # локальный jscpd по активным слоям (нужен jscpd в PATH)
 npm run check:file-size   # лимит 80 строк для Renderer .tsx
 npm run typecheck         # tsc по проектам
 npm run test              # vitest projects
@@ -88,5 +89,6 @@ npm run smoke             # сборка tauri --debug --no-bundle + smoke-ха�
 ```
 
 - Smoke (`scripts/smoke-tauri.mjs`): сборка `tauri build --debug --no-bundle`, запуск бинарника с `SYSTEMDECK_SMOKE=1` и `SYSTEMDECK_SMOKE_RESULT=<path>`; Rust после загрузки webview выполняет проверки через `window.api` (`api` есть, `ping` с `SHARED_CONTRACT_VERSION` → `matched`, `system.getInfo` ok, форма `storage` API) и пишет JSON-результат в файл; Node ждёт выхода (таймаут 60 с) и читает файл. В `npm run check` не входит.
+- Дубли (`scripts/check-duplicates.mjs`): запускает локальный `jscpd` с `--min-lines 8 --min-tokens 60 --ignore-identifiers=consistent`; по умолчанию проверяет `src/renderer` и `src/shared`, `-- --all` — весь `src` (включая замороженный Electron), `-- --tests` — с тестами, явные пути — относительно корня проекта. В `npm run check` не входит, т.к. `jscpd` не в зависимостях.
 - CI (`.github/workflows/ci.yml`, `windows-latest`, PR и push в `main`): `checkout` → `setup-node` (Node из `engines`, `cache: npm`) → `dtolnay/rust-toolchain@1.100.1` (`rustfmt`, `clippy`) → `Swatinem/rust-cache@v2` (`workspaces: src-tauri -> target`) → `npm ci` → `npm run check` → `npm run smoke`.
 - Smoke обязателен при изменениях Main (Rust), Application API Adapter, IPC или запуска Tauri/Electron.
