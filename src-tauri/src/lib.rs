@@ -24,6 +24,7 @@ pub fn run() {
             ipc::ping::ping,
             ipc::cpu_info::cpu_info,
             ipc::system_info::system_info,
+            ipc::report::report_renderer_error,
             ipc::live::live_subscribe,
             ipc::live::live_unsubscribe,
             ipc::smoke::smoke_report
