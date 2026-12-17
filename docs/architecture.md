@@ -66,6 +66,12 @@ Enforcement: `scripts/check-boundaries.mjs` переписывается на э
 - `check:file-size` 80 строк — только для Renderer `.tsx`; для `.rs` жёсткого лимита нет (тесты `#[cfg(test)]` inline), правило «одна ответственность на файл» сохраняется. Baseline не растёт.
 - Тяжёлые команды — async Tauri-команды через `spawn_blocking`/`spawn`; WMI/PDH-воркеры и STA-поток Shell — выделенные `std::thread` (ADR 0018/0019).
 
+## Мониторинг
+
+- Источники метрик реализуют `MonitorSource<T>` (`monitoring/cache.rs`): статика и кэш — `CachedMonitor<T>`, чтение с fallback — `ReadMonitor<T>`, eager-probe — `ProbeMonitor<T>`.
+- WMI-источники строятся через `WmiQuerySource<T>` (`monitoring/wmi_worker.rs`, namespace `Cimv2`/`RootWmi`), PDH-источники — через `PdhQuerySource<T>` (`monitoring/pdh_worker.rs`); таймаут и fallback задаются один раз в обёртке.
+- Общие тестовые фейки и проверки ошибок — в `util/test_support.rs` (`FakeSource`, `CountingSource`, `FakeProcessBackend`); новые модули не заводят собственные `*Source`-трейты и дублирующие тесты кэша/таймаута.
+
 ## Скрипты, сборка и упаковка
 
 - `vite.config.ts` renderer'а: `root: src/renderer`, алиасы `@renderer`/`@shared`, `server.host: '127.0.0.1'`, `port: 1420`, `strictPort: true`, watch игнорирует `src-tauri/**`. В `tauri.conf.json`: `build.devUrl: "http://127.0.0.1:1420"`, `frontendDist: "../dist"`, `beforeDevCommand: "npm run dev:renderer"`, `beforeBuildCommand: "npm run build:renderer"`.
