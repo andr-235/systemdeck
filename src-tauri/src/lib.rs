@@ -1,0 +1,78 @@
+pub mod ipc;
+pub mod monitoring;
+pub mod security;
+pub mod util;
+
+use std::sync::Arc;
+
+use tauri::WebviewWindowBuilder;
+use tauri::webview::{NewWindowResponse, PermissionResponse};
+
+use crate::ipc::state::AppState;
+use crate::security::navigation::is_allowed_url;
+use crate::util::logger;
+
+pub fn run() {
+    let logger = logger::global_logger();
+    let state = AppState::new(Arc::clone(&logger));
+    #[cfg(debug_assertions)]
+    let smoke = ipc::smoke::smoke_enabled();
+    #[cfg(not(debug_assertions))]
+    let smoke = false;
+
+    let builder = tauri::Builder::default()
+        .manage(state)
+        .manage(ipc::live::LiveRuntime::new());
+    #[cfg(debug_assertions)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        ipc::ping::ping,
+        ipc::cpu_info::cpu_info,
+        ipc::system_info::system_info,
+        ipc::report::report_renderer_error,
+        ipc::live::live_subscribe,
+        ipc::live::live_unsubscribe,
+        ipc::smoke::smoke_report
+    ]);
+    #[cfg(not(debug_assertions))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        ipc::ping::ping,
+        ipc::cpu_info::cpu_info,
+        ipc::system_info::system_info,
+        ipc::report::report_renderer_error,
+        ipc::live::live_subscribe,
+        ipc::live::live_unsubscribe
+    ]);
+
+    builder
+        .setup(move |app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("main window config is missing"))?;
+            let allow_dev = cfg!(debug_assertions);
+            #[allow(unused_mut)]
+            let mut window_builder = WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_navigation(move |url| is_allowed_url(url, allow_dev))
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_download(|_, _| false)
+                .on_permission_request(|_, _| PermissionResponse::Deny);
+            #[cfg(debug_assertions)]
+            if smoke {
+                window_builder =
+                    window_builder.initialization_script(ipc::smoke::smoke_probe_script());
+            }
+            window_builder.build()?;
+            logger.info(
+                "main",
+                "window ready",
+                Some(&serde_json::json!({ "label": config.label, "smoke": smoke })),
+            );
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running SystemDeck");
+}

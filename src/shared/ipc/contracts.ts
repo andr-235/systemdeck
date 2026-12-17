@@ -11,6 +11,7 @@ export type PingResponse = {
 };
 
 export type ReportRendererErrorRequest = {
+  /** scope: 'renderer' для Tauri Adapter; 'preload' — legacy Electron до удаления слоя. */
   scope: 'renderer' | 'preload';
   message: string;
   stack?: string;
@@ -374,51 +375,44 @@ export type CleanupProgressEvent =
 
 // --- Contract maps -------------------------------------------------------------
 
+type IpcPair<Request, Response> = { request: Request; response: Response };
+
+interface CoreIpcContracts {
+  [IPC_CHANNELS.ping]: IpcPair<PingRequest, PingResponse>;
+  [IPC_CHANNELS.reportRendererError]: IpcPair<
+    ReportRendererErrorRequest,
+    ReportRendererErrorResponse
+  >;
+  [IPC_CHANNELS.processTerminate]: IpcPair<ProcessTerminateRequest, ProcessTerminateResponse>;
+}
+
+type MonitoringIpcContracts = {
+  [IPC_CHANNELS.cpuInfo]: IpcPair<CpuInfoRequest, CpuInfoResponse>;
+  [IPC_CHANNELS.systemInfo]: IpcPair<SystemInfoRequest, SystemInfoResponse>;
+  [IPC_CHANNELS.gpuInfo]: IpcPair<GpuInfoRequest, GpuInfoResponse>;
+  [IPC_CHANNELS.liveSubscribe]: IpcPair<LiveSubscribeRequest, LiveSubscribeResponse>;
+  [IPC_CHANNELS.liveUnsubscribe]: IpcPair<LiveUnsubscribeRequest, LiveUnsubscribeResponse>;
+};
+
+interface StorageIpcContracts {
+  [IPC_CHANNELS.storageScanStart]: IpcPair<StorageScanStartRequest, StorageScanStartResponse>;
+  [IPC_CHANNELS.storageScanGet]: IpcPair<StorageScanGetRequest, StorageScanGetResponse>;
+  [IPC_CHANNELS.storageScanCancel]: IpcPair<StorageScanCancelRequest, StorageScanCancelResponse>;
+}
+
+interface CleanerIpcContracts {
+  [IPC_CHANNELS.cleanerPreview]: IpcPair<CleanerPreviewRequest, CleanerPreviewResponse>;
+  [IPC_CHANNELS.cleanerDelete]: IpcPair<CleanerDeleteRequest, CleanerDeleteResponse>;
+  [IPC_CHANNELS.cleanerCancel]: IpcPair<CleanerCancelRequest, CleanerCancelResponse>;
+}
+
+type IpcContractByChannel = CoreIpcContracts &
+  MonitoringIpcContracts &
+  StorageIpcContracts &
+  CleanerIpcContracts;
+
 export type IpcContracts = {
-  [K in IpcChannel]: K extends typeof IPC_CHANNELS.ping
-    ? { request: PingRequest; response: PingResponse }
-    : K extends typeof IPC_CHANNELS.reportRendererError
-      ? { request: ReportRendererErrorRequest; response: ReportRendererErrorResponse }
-      : K extends typeof IPC_CHANNELS.cpuInfo
-        ? { request: CpuInfoRequest; response: CpuInfoResponse }
-        : K extends typeof IPC_CHANNELS.systemInfo
-          ? { request: SystemInfoRequest; response: SystemInfoResponse }
-          : K extends typeof IPC_CHANNELS.gpuInfo
-            ? { request: GpuInfoRequest; response: GpuInfoResponse }
-            : K extends typeof IPC_CHANNELS.liveSubscribe
-              ? { request: LiveSubscribeRequest; response: LiveSubscribeResponse }
-              : K extends typeof IPC_CHANNELS.liveUnsubscribe
-                ? { request: LiveUnsubscribeRequest; response: LiveUnsubscribeResponse }
-                : K extends typeof IPC_CHANNELS.processTerminate
-                  ? { request: ProcessTerminateRequest; response: ProcessTerminateResponse }
-                  : K extends typeof IPC_CHANNELS.storageScanStart
-                    ? {
-                        request: StorageScanStartRequest;
-                        response: StorageScanStartResponse;
-                      }
-                    : K extends typeof IPC_CHANNELS.storageScanGet
-                      ? { request: StorageScanGetRequest; response: StorageScanGetResponse }
-                      : K extends typeof IPC_CHANNELS.storageScanCancel
-                        ? {
-                            request: StorageScanCancelRequest;
-                            response: StorageScanCancelResponse;
-                          }
-                        : K extends typeof IPC_CHANNELS.cleanerPreview
-                          ? {
-                              request: CleanerPreviewRequest;
-                              response: CleanerPreviewResponse;
-                            }
-                          : K extends typeof IPC_CHANNELS.cleanerDelete
-                            ? {
-                                request: CleanerDeleteRequest;
-                                response: CleanerDeleteResponse;
-                              }
-                            : K extends typeof IPC_CHANNELS.cleanerCancel
-                              ? {
-                                  request: CleanerCancelRequest;
-                                  response: CleanerCancelResponse;
-                                }
-                              : never;
+  [K in IpcChannel]: K extends keyof IpcContractByChannel ? IpcContractByChannel[K] : never;
 };
 
 export type IpcPushContracts = {
