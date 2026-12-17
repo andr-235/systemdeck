@@ -1,4 +1,5 @@
 pub mod ipc;
+pub mod monitoring;
 pub mod security;
 pub mod util;
 
@@ -20,6 +21,8 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             ipc::ping::ping,
+            ipc::cpu_info::cpu_info,
+            ipc::system_info::system_info,
             ipc::smoke::smoke_report
         ])
         .setup(move |app| {

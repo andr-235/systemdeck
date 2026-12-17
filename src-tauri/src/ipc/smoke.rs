@@ -26,13 +26,32 @@ const SMOKE_PROBE_TEMPLATE: &str = r#"
       typeof storage.cancelScan === 'function' &&
       typeof storage.onScanProgress === 'function';
   };
+  const nullableString = (value) => value === null || typeof value === 'string';
+  const nullableNumber = (value) => value === null || typeof value === 'number';
+  const hasSystemInfoShape = (info) => !!info && typeof info === 'object' &&
+    typeof info.osName === 'string' &&
+    typeof info.osVersion === 'string' &&
+    typeof info.osBuild === 'string' &&
+    typeof info.hostname === 'string' &&
+    typeof info.uptimeSeconds === 'number' &&
+    typeof info.arch === 'string' &&
+    nullableString(info.manufacturer) &&
+    nullableString(info.systemModel) &&
+    nullableString(info.motherboardManufacturer) &&
+    nullableString(info.motherboardProduct) &&
+    nullableNumber(info.installedRamBytes);
+  const hasCpuInfoShape = (info) => !!info && typeof info === 'object' &&
+    typeof info.model === 'string' &&
+    typeof info.clockMhz === 'number' &&
+    typeof info.logicalCores === 'number' &&
+    nullableNumber(info.physicalCores);
   const startedAt = Date.now();
   const timer = setInterval(async () => {
     const api = window.api;
     if (!api) {
       if (Date.now() - startedAt > 15000) {
         clearInterval(timer);
-        finish({ hasApi: false, pingOk: false, storageOk: false });
+        finish({ hasApi: false, pingOk: false, storageOk: false, systemOk: false, cpuOk: false });
       }
       return;
     }
@@ -45,7 +64,27 @@ const SMOKE_PROBE_TEMPLATE: &str = r#"
         pingOk = !!(ping && ping.ok === true && ping.data && ping.data.matched === true);
       }
     } catch (_) {}
-    finish({ hasApi: true, pingOk: pingOk, storageOk: storageOk });
+    let systemOk = false;
+    try {
+      if (api.system && typeof api.system.getInfo === 'function') {
+        const system = await api.system.getInfo();
+        systemOk = !!(system && system.ok === true && hasSystemInfoShape(system.data));
+      }
+    } catch (_) {}
+    let cpuOk = false;
+    try {
+      if (api.cpu && typeof api.cpu.getInfo === 'function') {
+        const cpu = await api.cpu.getInfo();
+        cpuOk = !!(cpu && cpu.ok === true && hasCpuInfoShape(cpu.data));
+      }
+    } catch (_) {}
+    finish({
+      hasApi: true,
+      pingOk: pingOk,
+      storageOk: storageOk,
+      systemOk: systemOk,
+      cpuOk: cpuOk
+    });
   }, 50);
 })();
 "#;
@@ -125,6 +164,12 @@ mod tests {
         assert!(script.contains("cancelScan"));
         assert!(script.contains("onScanProgress"));
         assert!(script.contains("matched === true"));
+        assert!(script.contains("system.getInfo"));
+        assert!(script.contains("cpu.getInfo"));
+        assert!(script.contains("systemOk"));
+        assert!(script.contains("cpuOk"));
+        assert!(script.contains("installedRamBytes"));
+        assert!(script.contains("physicalCores"));
     }
 
     #[test]

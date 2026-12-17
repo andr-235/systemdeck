@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::ipc::result::{IpcError, IpcResult, codes, err, ok};
+use crate::monitoring::cpu_info::{CpuInfoMonitor, WindowsCpuInfoSource};
+use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
 use crate::util::logger::Logger;
 
 pub const RATE_LIMIT_MAX_REQUESTS: usize = 20;
@@ -68,21 +70,45 @@ impl RateLimiter {
 pub struct AppState {
     logger: Arc<Logger>,
     rate_limiter: Mutex<RateLimiter>,
+    system_info_monitor: Arc<SystemInfoMonitor>,
+    cpu_info_monitor: Arc<CpuInfoMonitor>,
 }
 
 impl AppState {
     pub fn new(logger: Arc<Logger>) -> Self {
+        Self::with_monitors(
+            logger,
+            Arc::new(SystemInfoMonitor::new(Arc::new(WindowsSystemInfoSource))),
+            Arc::new(CpuInfoMonitor::new(Arc::new(WindowsCpuInfoSource))),
+        )
+    }
+
+    pub fn with_monitors(
+        logger: Arc<Logger>,
+        system_info_monitor: Arc<SystemInfoMonitor>,
+        cpu_info_monitor: Arc<CpuInfoMonitor>,
+    ) -> Self {
         Self {
             logger,
             rate_limiter: Mutex::new(RateLimiter::new(
                 RATE_LIMIT_MAX_REQUESTS,
                 RATE_LIMIT_WINDOW_MS,
             )),
+            system_info_monitor,
+            cpu_info_monitor,
         }
     }
 
     pub fn logger(&self) -> &Logger {
         &self.logger
+    }
+
+    pub fn system_info_monitor(&self) -> &SystemInfoMonitor {
+        &self.system_info_monitor
+    }
+
+    pub fn cpu_info_monitor(&self) -> &CpuInfoMonitor {
+        &self.cpu_info_monitor
     }
 
     fn allow_request(&self, command: &str) -> bool {
