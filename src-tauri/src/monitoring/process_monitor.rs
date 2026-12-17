@@ -3,50 +3,26 @@ use std::sync::{Arc, Mutex};
 
 use wmi::WMIConnection;
 
+use crate::monitoring::cache::MonitorSource;
 use crate::monitoring::process::{
     ProcessEntry, ProcessRow, ProcessSnapshot, compare_process_entries, cpu_percent_delta,
     to_process_entry,
 };
-use crate::monitoring::wmi_worker::WmiWorker;
-use crate::monitoring::worker::{WorkerError, log_worker_error};
+use crate::monitoring::wmi_worker::{WmiNamespace, WmiQuerySource, WmiWorker};
 use crate::util::logger::Logger;
 
-pub trait ProcessSource: Send + Sync {
-    fn fetch(&self) -> Result<Vec<ProcessRow>, String>;
-}
+pub type WindowsProcessSource = WmiQuerySource<Vec<ProcessRow>>;
 
-pub struct WindowsProcessSource {
-    worker: Arc<WmiWorker>,
-    logger: Arc<Logger>,
-}
-
-impl WindowsProcessSource {
-    pub fn new(worker: Arc<WmiWorker>, logger: Arc<Logger>) -> Self {
-        Self { worker, logger }
-    }
-}
-
-impl ProcessSource for WindowsProcessSource {
-    fn fetch(&self) -> Result<Vec<ProcessRow>, String> {
-        match self.worker.query(|connections| {
-            let connection = connections.cimv2()?;
-            fetch_process_rows(connection)
-        }) {
-            Ok(rows) => Ok(rows),
-            Err(error) => map_process_error(error, &self.logger),
-        }
-    }
-}
-
-fn map_process_error(error: WorkerError, logger: &Logger) -> Result<Vec<ProcessRow>, String> {
-    log_worker_error(
+pub fn process_source(worker: Arc<WmiWorker>, logger: Arc<Logger>) -> WindowsProcessSource {
+    WmiQuerySource::new(
+        worker,
         logger,
-        "wmi",
+        WmiNamespace::Cimv2,
+        fetch_process_rows,
+        None,
         "WMI process snapshot timed out",
         "WMI process snapshot failed",
-        &error,
-    );
-    Err(error.detail())
+    )
 }
 
 fn fetch_process_rows(connection: &WMIConnection) -> Result<Vec<ProcessRow>, String> {
@@ -69,13 +45,13 @@ struct PreviousSample {
 /// CPU% from the previous sample, System Idle Process (PID 0) excluded, and a
 /// failed fetch yields an empty snapshot without overwriting the previous sample.
 pub struct ProcessMonitor {
-    source: Arc<dyn ProcessSource>,
+    source: Arc<dyn MonitorSource<Vec<ProcessRow>>>,
     logical_cores: u32,
     previous: Mutex<Option<PreviousSample>>,
 }
 
 impl ProcessMonitor {
-    pub fn new(source: Arc<dyn ProcessSource>, logical_cores: u32) -> Self {
+    pub fn new(source: Arc<dyn MonitorSource<Vec<ProcessRow>>>, logical_cores: u32) -> Self {
         Self {
             source,
             logical_cores,
@@ -146,9 +122,7 @@ fn build_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::test_support;
     use std::collections::VecDeque;
-    use std::fs;
 
     struct FakeSource {
         results: Mutex<VecDeque<Result<Vec<ProcessRow>, String>>>,
@@ -162,7 +136,7 @@ mod tests {
         }
     }
 
-    impl ProcessSource for FakeSource {
+    impl MonitorSource<Vec<ProcessRow>> for FakeSource {
         fn fetch(&self) -> Result<Vec<ProcessRow>, String> {
             self.results
                 .lock()
@@ -301,29 +275,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wmi_timeout_and_failure_are_logged() {
-        let (logger, path) = test_support::temp_logger("process-source-error-test");
-        assert_eq!(
-            map_process_error(WorkerError::Timeout, &logger).unwrap_err(),
-            "timed out after 5000 ms"
-        );
-        assert_eq!(
-            map_process_error(WorkerError::Failed("access denied".to_owned()), &logger)
-                .unwrap_err(),
-            "access denied"
-        );
-        assert!(
-            map_process_error(WorkerError::Disconnected, &logger)
-                .unwrap_err()
-                .contains("disconnected")
-        );
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("WMI process snapshot timed out"));
-        assert!(log.contains("timeoutMs"));
-        assert!(log.contains("WMI process snapshot failed"));
-        assert!(log.contains("access denied"));
-        assert!(log.contains("worker disconnected"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
 }

@@ -136,14 +136,14 @@ async fn run_process_loop(app: AppHandle, runtime: ProcessRuntime, generation: u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::monitoring::cache::MonitorSource;
     use crate::monitoring::process::ProcessRow;
-    use crate::monitoring::process_monitor::ProcessSource;
     use crate::util::test_support;
     use std::fs;
 
     struct EmptySource;
 
-    impl ProcessSource for EmptySource {
+    impl MonitorSource<Vec<ProcessRow>> for EmptySource {
         fn fetch(&self) -> Result<Vec<ProcessRow>, String> {
             Ok(Vec::new())
         }

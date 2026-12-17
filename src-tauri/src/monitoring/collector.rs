@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use crate::monitoring::cpu::CpuMonitor;
 use crate::monitoring::disk::{DiskMonitor, WindowsDiskVolumeSource};
-use crate::monitoring::gpu::{GpuLiveMonitor, PdhGpuUtilSource};
+use crate::monitoring::gpu::{GpuLiveMonitor, gpu_util_source};
 use crate::monitoring::memory::MemoryMonitor;
-use crate::monitoring::network::{NetworkMonitor, PdhNetworkSource};
+use crate::monitoring::network::{NetworkMonitor, network_source};
 use crate::monitoring::pdh_worker::PdhWorker;
 use crate::monitoring::snapshot::LiveSnapshot;
-use crate::monitoring::temperature::{TemperatureMonitor, WindowsTemperatureSource};
+use crate::monitoring::temperature::{TemperatureMonitor, temperature_source};
 use crate::monitoring::wmi_worker::WmiWorker;
 use crate::util::logger::{Logger, global_logger};
 
@@ -24,9 +24,10 @@ impl LiveCollector {
     pub fn new() -> Self {
         let logger = global_logger();
         let pdh_worker = Arc::new(PdhWorker::new());
-        let temperatures = Arc::new(TemperatureMonitor::new(Arc::new(
-            WindowsTemperatureSource::new(Arc::new(WmiWorker::new()), Arc::clone(&logger)),
-        )));
+        let temperatures = Arc::new(TemperatureMonitor::new(Arc::new(temperature_source(
+            Arc::new(WmiWorker::new()),
+            Arc::clone(&logger),
+        ))));
         Self::with_shared(logger, pdh_worker, temperatures)
     }
 
@@ -37,11 +38,11 @@ impl LiveCollector {
     ) -> Self {
         Self::with_monitors(
             DiskMonitor::new(Arc::new(WindowsDiskVolumeSource)),
-            NetworkMonitor::new(Arc::new(PdhNetworkSource::new(
+            NetworkMonitor::new(Arc::new(network_source(
                 Arc::clone(&pdh_worker),
                 Arc::clone(&logger),
             ))),
-            GpuLiveMonitor::new(Arc::new(PdhGpuUtilSource::new(pdh_worker, logger))),
+            GpuLiveMonitor::new(Arc::new(gpu_util_source(pdh_worker, logger))),
             temperatures,
         )
     }
@@ -84,42 +85,16 @@ impl Default for LiveCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitoring::disk::DiskVolumeSource;
-    use crate::monitoring::gpu::{GpuUtilSource, unavailable_gpu_util};
-    use crate::monitoring::network::NetworkSource;
+    use crate::monitoring::cache::MonitorSource;
+    use crate::monitoring::gpu::unavailable_gpu_util;
     use crate::monitoring::snapshot::{
         DiskVolumeMetrics, GpuUtilizationEntry, NetworkInterfaceMetrics, TemperatureEntry,
     };
-    use crate::monitoring::temperature::TemperatureSource;
 
-    struct FixedDiskSource(Result<Vec<DiskVolumeMetrics>, String>);
+    struct FixedSource<T>(Result<T, String>);
 
-    impl DiskVolumeSource for FixedDiskSource {
-        fn read(&self) -> Result<Vec<DiskVolumeMetrics>, String> {
-            self.0.clone()
-        }
-    }
-
-    struct FixedNetworkSource(Result<Vec<NetworkInterfaceMetrics>, String>);
-
-    impl NetworkSource for FixedNetworkSource {
-        fn read(&self) -> Result<Vec<NetworkInterfaceMetrics>, String> {
-            self.0.clone()
-        }
-    }
-
-    struct FixedGpuSource(Result<Vec<GpuUtilizationEntry>, String>);
-
-    impl GpuUtilSource for FixedGpuSource {
-        fn read(&self) -> Result<Vec<GpuUtilizationEntry>, String> {
-            self.0.clone()
-        }
-    }
-
-    struct FixedTemperatureSource(Result<Vec<TemperatureEntry>, String>);
-
-    impl TemperatureSource for FixedTemperatureSource {
-        fn fetch(&self) -> Result<Vec<TemperatureEntry>, String> {
+    impl<T: Clone + Send + Sync> MonitorSource<T> for FixedSource<T> {
+        fn fetch(&self) -> Result<T, String> {
             self.0.clone()
         }
     }
@@ -159,12 +134,10 @@ mod tests {
         temperatures: Result<Vec<TemperatureEntry>, String>,
     ) -> LiveCollector {
         LiveCollector::with_monitors(
-            DiskMonitor::new(Arc::new(FixedDiskSource(disks))),
-            NetworkMonitor::new(Arc::new(FixedNetworkSource(network))),
-            GpuLiveMonitor::new(Arc::new(FixedGpuSource(gpu))),
-            Arc::new(TemperatureMonitor::new(Arc::new(FixedTemperatureSource(
-                temperatures,
-            )))),
+            DiskMonitor::new(Arc::new(FixedSource(disks))),
+            NetworkMonitor::new(Arc::new(FixedSource(network))),
+            GpuLiveMonitor::new(Arc::new(FixedSource(gpu))),
+            Arc::new(TemperatureMonitor::new(Arc::new(FixedSource(temperatures)))),
         )
     }
 

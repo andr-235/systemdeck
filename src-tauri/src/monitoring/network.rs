@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use crate::monitoring::pdh_worker::PdhWorker;
+use crate::monitoring::cache::ReadMonitor;
+use crate::monitoring::pdh_worker::{PdhQuerySource, PdhWorker};
 use crate::monitoring::snapshot::NetworkInterfaceMetrics;
-use crate::monitoring::worker::{WorkerError, log_worker_error};
+use crate::monitoring::worker::WorkerError;
 use crate::util::logger::Logger;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,94 +66,43 @@ pub fn aggregate_network_counters(rows: &[NetworkCounterRow]) -> Vec<NetworkInte
         .collect()
 }
 
-pub trait NetworkSource: Send + Sync {
-    fn read(&self) -> Result<Vec<NetworkInterfaceMetrics>, String>;
-}
+pub type NetworkMonitor = ReadMonitor<Vec<NetworkInterfaceMetrics>>;
+pub type PdhNetworkSource = PdhQuerySource<Vec<NetworkInterfaceMetrics>>;
 
-pub struct NetworkMonitor {
-    source: Arc<dyn NetworkSource>,
-}
-
-impl NetworkMonitor {
-    pub fn new(source: Arc<dyn NetworkSource>) -> Self {
-        Self { source }
-    }
-
-    pub fn read(&self) -> Vec<NetworkInterfaceMetrics> {
-        self.source.read().unwrap_or_default()
-    }
-}
-
-pub struct PdhNetworkSource {
-    worker: Arc<PdhWorker>,
-    logger: Arc<Logger>,
-}
-
-impl PdhNetworkSource {
-    pub fn new(worker: Arc<PdhWorker>, logger: Arc<Logger>) -> Self {
-        Self { worker, logger }
-    }
-}
-
-impl NetworkSource for PdhNetworkSource {
-    fn read(&self) -> Result<Vec<NetworkInterfaceMetrics>, String> {
-        match self.worker.read_network() {
-            Ok((received, sent)) => {
-                let mut rows = Vec::with_capacity(received.len() + sent.len());
-                for sample in received {
-                    rows.push(NetworkCounterRow {
-                        kind: NetworkCounterKind::Received,
-                        instance_name: sample.instance_name,
-                        value: sample.value,
-                    });
-                }
-                for sample in sent {
-                    rows.push(NetworkCounterRow {
-                        kind: NetworkCounterKind::Sent,
-                        instance_name: sample.instance_name,
-                        value: sample.value,
-                    });
-                }
-                Ok(aggregate_network_counters(&rows))
-            }
-            Err(error) => map_network_error(error, &self.logger),
-        }
-    }
-}
-
-fn map_network_error(
-    error: WorkerError,
-    logger: &Logger,
-) -> Result<Vec<NetworkInterfaceMetrics>, String> {
-    log_worker_error(
+pub fn network_source(worker: Arc<PdhWorker>, logger: Arc<Logger>) -> PdhNetworkSource {
+    PdhQuerySource::new(
+        worker,
         logger,
-        "pdh",
+        read_network_metrics,
+        Some(Vec::new),
         "PDH network read timed out",
         "PDH network read failed",
-        &error,
-    );
-    if error == WorkerError::Timeout {
-        Ok(Vec::new())
-    } else {
-        Err(error.detail())
+    )
+}
+
+fn read_network_metrics(worker: &PdhWorker) -> Result<Vec<NetworkInterfaceMetrics>, WorkerError> {
+    let (received, sent) = worker.read_network()?;
+    let mut rows = Vec::with_capacity(received.len() + sent.len());
+    for sample in received {
+        rows.push(NetworkCounterRow {
+            kind: NetworkCounterKind::Received,
+            instance_name: sample.instance_name,
+            value: sample.value,
+        });
     }
+    for sample in sent {
+        rows.push(NetworkCounterRow {
+            kind: NetworkCounterKind::Sent,
+            instance_name: sample.instance_name,
+            value: sample.value,
+        });
+    }
+    Ok(aggregate_network_counters(&rows))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::test_support;
-    use std::fs;
-
-    struct FakeSource {
-        result: Result<Vec<NetworkInterfaceMetrics>, String>,
-    }
-
-    impl NetworkSource for FakeSource {
-        fn read(&self) -> Result<Vec<NetworkInterfaceMetrics>, String> {
-            self.result.clone()
-        }
-    }
 
     fn active() -> Vec<NetworkInterfaceMetrics> {
         vec![NetworkInterfaceMetrics {
@@ -214,54 +164,10 @@ mod tests {
     }
 
     #[test]
-    fn monitor_returns_source_value_and_falls_back_to_empty_on_error() {
-        let monitor = NetworkMonitor::new(Arc::new(FakeSource {
-            result: Ok(active()),
-        }));
-        assert_eq!(monitor.read(), active());
-
-        let failing = NetworkMonitor::new(Arc::new(FakeSource {
-            result: Err("pdh failed".to_owned()),
-        }));
-        assert!(failing.read().is_empty());
-    }
-
-    #[test]
     fn network_metrics_mirror_shared_contract_json() {
         assert_eq!(
             serde_json::to_string(&active()[0]).unwrap(),
             r#"{"id":"Ethernet","name":"Ethernet","rxBytesPerSec":1024.0,"txBytesPerSec":2048.0}"#
         );
-    }
-
-    #[test]
-    fn timeout_returns_unavailable_value_and_logs() {
-        let (logger, path) = test_support::temp_logger("network-timeout-test");
-        let result = map_network_error(WorkerError::Timeout, &logger).unwrap();
-        assert!(result.is_empty());
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("PDH network read timed out"));
-        assert!(log.contains("timeoutMs"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn disconnect_and_failure_log_and_return_errors() {
-        let (logger, path) = test_support::temp_logger("network-error-test");
-        assert!(
-            map_network_error(WorkerError::Disconnected, &logger)
-                .unwrap_err()
-                .contains("disconnected")
-        );
-        assert_eq!(
-            map_network_error(WorkerError::Failed("access denied".to_owned()), &logger)
-                .unwrap_err(),
-            "access denied"
-        );
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("PDH network read failed"));
-        assert!(log.contains("access denied"));
-        assert!(log.contains("worker disconnected"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

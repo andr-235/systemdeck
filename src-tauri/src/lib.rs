@@ -14,6 +14,22 @@ use crate::ipc::state::AppState;
 use crate::security::navigation::is_allowed_url;
 use crate::util::logger;
 
+macro_rules! register_handlers {
+    ($builder:expr $(, $extra:path)* $(,)?) => {
+        $builder.invoke_handler(tauri::generate_handler![
+            ipc::ping::ping,
+            ipc::cpu_info::cpu_info,
+            ipc::system_info::system_info,
+            ipc::gpu_info::gpu_info,
+            ipc::report::report_renderer_error,
+            ipc::live::live_subscribe,
+            ipc::live::live_unsubscribe,
+            ipc::process_terminate::process_terminate
+            $(, $extra)*
+        ])
+    };
+}
+
 pub fn run() {
     let logger = logger::global_logger();
     let state = AppState::new(Arc::clone(&logger));
@@ -32,28 +48,9 @@ pub fn run() {
         .manage(live_runtime)
         .manage(process_runtime);
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        ipc::ping::ping,
-        ipc::cpu_info::cpu_info,
-        ipc::system_info::system_info,
-        ipc::gpu_info::gpu_info,
-        ipc::report::report_renderer_error,
-        ipc::live::live_subscribe,
-        ipc::live::live_unsubscribe,
-        ipc::process_terminate::process_terminate,
-        ipc::smoke::smoke_report
-    ]);
+    let builder = register_handlers!(builder, ipc::smoke::smoke_report);
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        ipc::ping::ping,
-        ipc::cpu_info::cpu_info,
-        ipc::system_info::system_info,
-        ipc::gpu_info::gpu_info,
-        ipc::report::report_renderer_error,
-        ipc::live::live_subscribe,
-        ipc::live::live_unsubscribe,
-        ipc::process_terminate::process_terminate
-    ]);
+    let builder = register_handlers!(builder);
 
     builder
         .setup(move |app| {

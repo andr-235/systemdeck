@@ -156,50 +156,12 @@ fn terminate_process_win32(pid: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::test_support;
+    use crate::util::test_support::{self, FakeProcessBackend};
     use std::fs;
-    use std::sync::Mutex;
-
-    struct FakeBackend {
-        resolve: Result<Option<String>, String>,
-        terminate: Result<(), String>,
-        terminated: Mutex<Vec<u32>>,
-    }
-
-    impl FakeBackend {
-        fn new(resolve: Result<Option<String>, String>, terminate: Result<(), String>) -> Self {
-            Self {
-                resolve,
-                terminate,
-                terminated: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn terminated_pids(&self) -> Vec<u32> {
-            self.terminated
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        }
-    }
-
-    impl ProcessBackend for FakeBackend {
-        fn resolve_name(&self, _pid: u32) -> Result<Option<String>, String> {
-            self.resolve.clone()
-        }
-
-        fn terminate(&self, pid: u32) -> Result<(), String> {
-            self.terminated
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(pid);
-            self.terminate.clone()
-        }
-    }
 
     fn terminator(
         prefix: &str,
-        backend: Arc<FakeBackend>,
+        backend: Arc<FakeProcessBackend>,
     ) -> (ProcessTerminator, std::path::PathBuf) {
         let (logger, path) = test_support::temp_logger(prefix);
         (ProcessTerminator::new(backend, Arc::clone(&logger)), path)
@@ -228,7 +190,10 @@ mod tests {
 
     #[test]
     fn terminates_valid_process_and_logs_info() {
-        let backend = Arc::new(FakeBackend::new(Ok(Some("chrome.exe".to_owned())), Ok(())));
+        let backend = Arc::new(FakeProcessBackend::new(
+            Ok(Some("chrome.exe".to_owned())),
+            Ok(()),
+        ));
         let (terminator, path) = terminator("terminate-success-test", Arc::clone(&backend));
         assert_eq!(terminator.terminate(Some(&json!({ "pid": 4242 }))), Ok(()));
         assert_eq!(backend.terminated_pids(), vec![4242]);
@@ -240,7 +205,10 @@ mod tests {
 
     #[test]
     fn refuses_protected_process_and_never_terminates() {
-        let backend = Arc::new(FakeBackend::new(Ok(Some("lsass.exe".to_owned())), Ok(())));
+        let backend = Arc::new(FakeProcessBackend::new(
+            Ok(Some("lsass.exe".to_owned())),
+            Ok(()),
+        ));
         let (terminator, path) = terminator("terminate-protected-test", Arc::clone(&backend));
         assert_eq!(
             terminator.terminate_pid(4242),
@@ -255,7 +223,7 @@ mod tests {
 
     #[test]
     fn refuses_unknown_pid_with_not_found() {
-        let backend = Arc::new(FakeBackend::new(Ok(None), Ok(())));
+        let backend = Arc::new(FakeProcessBackend::new(Ok(None), Ok(())));
         let (terminator, path) = terminator("terminate-not-found-test", Arc::clone(&backend));
         assert_eq!(
             terminator.terminate_pid(4242),
@@ -269,7 +237,7 @@ mod tests {
 
     #[test]
     fn maps_win32_failure_and_logs_full_detail() {
-        let backend = Arc::new(FakeBackend::new(
+        let backend = Arc::new(FakeProcessBackend::new(
             Ok(Some("chrome.exe".to_owned())),
             Err("Отказано в доступе".to_owned()),
         ));
@@ -286,7 +254,7 @@ mod tests {
 
     #[test]
     fn maps_name_lookup_failure_and_logs_detail() {
-        let backend = Arc::new(FakeBackend::new(
+        let backend = Arc::new(FakeProcessBackend::new(
             Err("WMI Win32_Process lookup failed: access denied".to_owned()),
             Ok(()),
         ));
@@ -306,7 +274,10 @@ mod tests {
 
     #[test]
     fn logs_invalid_pid_attempt() {
-        let backend = Arc::new(FakeBackend::new(Ok(Some("chrome.exe".to_owned())), Ok(())));
+        let backend = Arc::new(FakeProcessBackend::new(
+            Ok(Some("chrome.exe".to_owned())),
+            Ok(()),
+        ));
         let (terminator, path) = terminator("terminate-invalid-pid-test", Arc::clone(&backend));
         assert_eq!(
             terminator.terminate(Some(&json!({ "pid": 0 }))),

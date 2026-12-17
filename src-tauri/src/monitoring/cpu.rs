@@ -223,6 +223,13 @@ mod tests {
         Some(CpuSnapshot { cores })
     }
 
+    fn warmup_tick(monitor: &mut CpuMonitor, cores: usize) -> CpuLiveMetrics {
+        let first = monitor.get_live();
+        assert_eq!(first.overall, None);
+        assert_eq!(first.per_core, vec![None; cores]);
+        first
+    }
+
     #[test]
     fn maps_raw_nt_ticks_to_libuv_millisecond_semantics() {
         let entry = SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION {
@@ -262,9 +269,7 @@ mod tests {
             snapshot(vec![core(65, 0, 65), core(0, 0, 100)]),
         ])));
 
-        let first = monitor.get_live();
-        assert_eq!(first.overall, None);
-        assert_eq!(first.per_core, vec![None, None]);
+        let _first = warmup_tick(&mut monitor, 2);
 
         let second = monitor.get_live();
         assert_eq!(second.per_core, vec![Some(50.0), Some(0.0)]);
@@ -282,9 +287,7 @@ mod tests {
             snapshot(vec![core(90, 0, 10), core(25, 0, 75)]),
         ])));
 
-        let first = monitor.get_live();
-        assert_eq!(first.overall, None);
-        assert_eq!(first.per_core, vec![None, None]);
+        let _first = warmup_tick(&mut monitor, 2);
 
         let second = monitor.get_live();
         assert_eq!(second.per_core, vec![None, Some(25.0)]);

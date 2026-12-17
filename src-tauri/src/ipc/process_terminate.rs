@@ -43,59 +43,19 @@ pub fn process_terminate(state: State<'_, AppState>, request: Option<Value>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::process_termination::{ProcessBackend, ProcessTerminator};
-    use crate::util::test_support;
+    use crate::system::process_termination::ProcessTerminator;
+    use crate::util::test_support::{self, FakeProcessBackend};
     use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-
-    struct FakeBackend {
-        resolve: Result<Option<String>, String>,
-        terminate: Result<(), String>,
-        terminated: Mutex<Vec<u32>>,
-    }
-
-    impl FakeBackend {
-        fn new(
-            resolve: Result<Option<String>, String>,
-            terminate: Result<(), String>,
-        ) -> Arc<Self> {
-            Arc::new(Self {
-                resolve,
-                terminate,
-                terminated: Mutex::new(Vec::new()),
-            })
-        }
-
-        fn terminated_pids(&self) -> Vec<u32> {
-            self.terminated
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        }
-    }
-
-    impl ProcessBackend for FakeBackend {
-        fn resolve_name(&self, _pid: u32) -> Result<Option<String>, String> {
-            self.resolve.clone()
-        }
-
-        fn terminate(&self, pid: u32) -> Result<(), String> {
-            self.terminated
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(pid);
-            self.terminate.clone()
-        }
-    }
+    use std::sync::Arc;
 
     fn test_state(
         resolve: Result<Option<String>, String>,
         terminate: Result<(), String>,
-    ) -> (AppState, Arc<FakeBackend>, PathBuf) {
+    ) -> (AppState, Arc<FakeProcessBackend>, PathBuf) {
         let (logger, path) = test_support::temp_logger("process-terminate-ipc-test");
-        let backend = FakeBackend::new(resolve, terminate);
+        let backend = Arc::new(FakeProcessBackend::new(resolve, terminate));
         let terminator = Arc::new(ProcessTerminator::new(backend.clone(), Arc::clone(&logger)));
         (
             AppState::new(logger).with_process_terminator(terminator),
@@ -135,11 +95,7 @@ mod tests {
             let json = serde_json::to_string(&result).unwrap();
             assert_eq!(
                 json,
-                format!(
-                    r#"{{"ok":false,"error":{{"code":"{}","message":"{}"}}}}"#,
-                    codes::VALIDATION_FAILED,
-                    INVALID_PID_MESSAGE
-                )
+                test_support::error_json(codes::VALIDATION_FAILED, INVALID_PID_MESSAGE)
             );
             assert!(!json.contains("stack"));
         }
@@ -149,42 +105,43 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
-    #[test]
-    fn missing_process_returns_process_not_found_and_logs_warn() {
-        let (state, backend, path) = test_state(Ok(None), Ok(()));
+    fn assert_warn_rejection(
+        resolve: Result<Option<String>, String>,
+        expected_code: &str,
+        expected_message: &str,
+        expected_log: &str,
+    ) {
+        let (state, backend, path) = test_state(resolve, Ok(()));
         let result = handle_process_terminate_request(Some(json!({ "pid": 4242 })), &state);
         assert_eq!(
             serde_json::to_string(&result).unwrap(),
-            format!(
-                r#"{{"ok":false,"error":{{"code":"{}","message":"{}"}}}}"#,
-                codes::PROCESS_NOT_FOUND,
-                NOT_FOUND_MESSAGE
-            )
+            test_support::error_json(expected_code, expected_message)
         );
         assert!(backend.terminated_pids().is_empty());
         let log = fs::read_to_string(&path).unwrap();
         assert!(log.contains("\"level\":\"warn\""));
-        assert!(log.contains("process termination aborted: not found"));
+        assert!(log.contains(expected_log));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn protected_process_returns_process_protected_and_never_terminates() {
-        let (state, backend, path) = test_state(Ok(Some("lsass.exe".to_owned())), Ok(()));
-        let result = handle_process_terminate_request(Some(json!({ "pid": 600 })), &state);
-        assert_eq!(
-            serde_json::to_string(&result).unwrap(),
-            format!(
-                r#"{{"ok":false,"error":{{"code":"{}","message":"{}"}}}}"#,
-                codes::PROCESS_PROTECTED,
-                PROTECTED_MESSAGE
-            )
+    fn missing_process_returns_process_not_found_and_logs_warn() {
+        assert_warn_rejection(
+            Ok(None),
+            codes::PROCESS_NOT_FOUND,
+            NOT_FOUND_MESSAGE,
+            "process termination aborted: not found",
         );
-        assert!(backend.terminated_pids().is_empty());
-        let log = fs::read_to_string(&path).unwrap();
-        assert!(log.contains("\"level\":\"warn\""));
-        assert!(log.contains("process termination aborted: protected"));
-        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn protected_process_returns_process_protected_and_never_terminates() {
+        assert_warn_rejection(
+            Ok(Some("lsass.exe".to_owned())),
+            codes::PROCESS_PROTECTED,
+            PROTECTED_MESSAGE,
+            "process termination aborted: protected",
+        );
     }
 
     #[test]
@@ -195,15 +152,8 @@ mod tests {
         );
         let result = handle_process_terminate_request(Some(json!({ "pid": 4242 })), &state);
         let json = serde_json::to_string(&result).unwrap();
-        assert_eq!(
-            json,
-            format!(
-                r#"{{"ok":false,"error":{{"code":"{}","message":"Internal error"}}}}"#,
-                codes::INTERNAL
-            )
-        );
+        test_support::assert_safe_internal_error(&json);
         assert!(!json.contains("access denied"));
-        assert!(!json.contains("stack"));
         let log = fs::read_to_string(&path).unwrap();
         assert!(log.contains("\"level\":\"error\""));
         assert!(log.contains("OpenProcess failed: access denied (5)"));
@@ -220,10 +170,7 @@ mod tests {
         let limited = handle_process_terminate_request(Some(json!({ "pid": 4242 })), &state);
         assert_eq!(
             serde_json::to_string(&limited).unwrap(),
-            format!(
-                r#"{{"ok":false,"error":{{"code":"{}","message":"Too many requests"}}}}"#,
-                codes::RATE_LIMITED
-            )
+            test_support::rate_limited_json()
         );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
