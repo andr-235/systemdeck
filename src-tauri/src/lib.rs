@@ -20,6 +20,7 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             ipc::ping::ping,
+            ipc::report::report_renderer_error,
             ipc::smoke::smoke_report
         ])
         .setup(move |app| {
