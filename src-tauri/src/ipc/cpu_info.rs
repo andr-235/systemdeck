@@ -22,7 +22,7 @@ pub fn cpu_info(state: State<'_, AppState>) -> IpcResult<CpuInfoResponse> {
 mod tests {
     use super::*;
     use crate::ipc::result::codes;
-    use crate::monitoring::cpu_info::{CpuInfoMonitor, CpuInfoSource, WindowsCpuInfoSource};
+    use crate::monitoring::cpu_info::{CpuInfoMonitor, CpuInfoSource};
     use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
     use crate::util::logger::{LogLevel, Logger};
     use std::fs;

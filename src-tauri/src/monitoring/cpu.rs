@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(second.overall, Some(25.0));
 
         let third = monitor.get_live();
-        assert_eq!(third.per_core, vec![Some(50.0), Some(0.0)]);
+        assert_eq!(third.per_core, vec![Some(50.0), None]);
         assert_eq!(third.overall, Some(50.0));
     }
 

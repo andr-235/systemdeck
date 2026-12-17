@@ -77,8 +77,7 @@ fn subscribe_runtime(
     runtime: &LiveRuntime,
     request: Option<&Value>,
 ) -> Result<(u64, u64), HandlerError> {
-    let interval_ms = parse_subscribe_interval_ms(request)
-        .map_err(|message| HandlerError::validation(message))?;
+    let interval_ms = parse_subscribe_interval_ms(request).map_err(HandlerError::validation)?;
     Ok(runtime.subscribe(interval_ms))
 }
 
