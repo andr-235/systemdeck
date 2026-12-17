@@ -78,12 +78,18 @@ mod tests {
     #[test]
     fn probe_script_contains_contract_version_and_expected_checks() {
         let script = smoke_probe_script();
-        assert!(script.contains("'sd-026'"));
+        assert!(script.contains("'sd-027'"));
         assert!(script.contains("'smoke_report'"));
         assert!(script.contains("startScan"));
         assert!(script.contains("getScanResult"));
         assert!(script.contains("cancelScan"));
         assert!(script.contains("onScanProgress"));
+        assert!(script.contains("isValidScanResult"));
+        assert!(script.contains("hasDirectoryNodeShape"));
+        assert!(script.contains("storageGetOk"));
+        assert!(script.contains("storageValidationOk"));
+        assert!(script.contains("storageCancelOk"));
+        assert!(script.contains("SCAN_NOT_ACTIVE"));
         assert!(script.contains("matched === true"));
         assert!(script.contains("system.getInfo"));
         assert!(script.contains("cpu.getInfo"));

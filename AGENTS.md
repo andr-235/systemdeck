@@ -151,12 +151,15 @@ Electron-слой (`src/main`, `src/preload`) **заморожен** до уда
 
 Основная проверка — `npm run check` (lint, format, boundaries, file-size,
 typecheck, test, `check:rust`: rustfmt + clippy + cargo test). Дубли проверяй
-локальным `jscpd` через `/dup-scan` (по умолчанию `src`, тесты исключены;
-`tests` в аргументах включает тесты; явные пути — относительно корня проекта;
-в `check` не входит, т.к. `jscpd` не в зависимостях). При изменениях в
-Main (Rust), Application API Adapter, IPC или запуске Tauri/Electron
-дополнительно выполняй `npm run smoke`. Если проверку выполнить нельзя —
-укажи причину; результаты незапущенных проверок не выдавай за фактические.
+локальным `jscpd` через `/dup-scan` (по умолчанию `src` и `src-tauri`;
+path-ignore не исключает inline Rust `#[cfg(test)]`-тесты; `tests` в аргументах
+включает тесты; явные пути — относительно корня проекта; в `check` не входит,
+т.к. `jscpd` не в зависимостях). При изменениях runtime-кода Main (Rust:
+команды, IPC, системные операции), Application API Adapter, IPC или запуска
+Tauri/Electron дополнительно выполняй `npm run smoke`; если diff затронул
+только `#[cfg(test)]`-код Rust, достаточно `npm run check`. Если проверку
+выполнить нельзя — укажи причину; результаты незапущенных проверок не
+выдавай за фактические.
 
 ## GitHub Issues, PR и коммиты
 

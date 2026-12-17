@@ -1,6 +1,7 @@
 pub mod ipc;
 pub mod monitoring;
 pub mod security;
+pub mod storage;
 pub mod system;
 pub mod util;
 
@@ -24,7 +25,10 @@ macro_rules! register_handlers {
             ipc::report::report_renderer_error,
             ipc::live::live_subscribe,
             ipc::live::live_unsubscribe,
-            ipc::process_terminate::process_terminate
+            ipc::process_terminate::process_terminate,
+            ipc::storage_scan::storage_scan_start,
+            ipc::storage_scan::storage_scan_get,
+            ipc::storage_scan::storage_scan_cancel
             $(, $extra)*
         ])
     };
@@ -55,6 +59,10 @@ pub fn run() {
     builder
         .setup(move |app| {
             let state = app.state::<AppState>();
+            app.manage(ipc::storage_scan::StorageRuntime::new(
+                app.handle().clone(),
+                state.logger_arc(),
+            ));
             let temperature_monitor = state.temperature_monitor_arc();
             if let Err(error) = std::thread::Builder::new()
                 .name("temperature-probe".to_owned())

@@ -13,6 +13,12 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
+## PowerShell на Windows
+
+- Не передавай сложные `--jq`/`-q` и многострочные тела через PowerShell-кавычки: выражения с `|`, `"` и кириллицей легко ломаются (`accepts 1 arg(s), received 3`). Читай issue/PR простым `gh issue view <n>` / `gh pr view <n>`, при необходимости сохраняя JSON в файл.
+- Русский текст не ищи через `Select-String` по консольному выводу и не отправляй inline `--body` для больших тел: сохраняй в UTF-8 файл (`... | Out-File -Encoding utf8`), читай `Get-Content -Raw -Encoding utf8`, а тело передавай через `gh pr edit <n> --body-file <file>` / `gh issue comment <n> --body-file <file>`. Временные файлы удаляй до коммита.
+- Для issue и PR с несколькими строками готовь тело в отдельном файле и передавай его через `--body-file`.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

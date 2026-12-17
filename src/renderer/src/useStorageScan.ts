@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScanProgressEvent, ScanResult } from '@shared/ipc';
 
 export type ScanningProgress = Extract<ScanProgressEvent, { status: 'scanning' }>;
@@ -15,10 +15,13 @@ export type StorageScanState =
   | { status: 'cancelled'; volumeId: string }
   | { status: 'failed'; volumeId: string; message: string };
 
+const EMPTY_RESULT_MESSAGE = 'Результат сканирования недоступен';
+
 /**
  * Жизненный цикл сканирования одного тома (ADR 0013): подписка на push-события,
  * чтение закешированного результата, действия start/cancel. Пуш-события — источник
- * истины; getScanResult заполняет состояние сразу после монтирования.
+ * истины; getScanResult заполняет состояние сразу после монтирования и при лёгком
+ * complete без result (ADR 0019).
  */
 export function useStorageScan(volumeId: string): {
   state: StorageScanState;
@@ -26,54 +29,94 @@ export function useStorageScan(volumeId: string): {
   cancelScan: () => void;
 } {
   const [state, setState] = useState<StorageScanState>({ status: 'idle', volumeId });
+  const requestToken = useRef(0);
 
   useEffect(() => {
     let disposed = false;
+    const isCurrent = (token: number): boolean => !disposed && requestToken.current === token;
+
+    const fetchResult = async (emptyIsFailure: boolean): Promise<void> => {
+      const token = ++requestToken.current;
+      let result: Awaited<ReturnType<typeof window.api.storage.getScanResult>>;
+      try {
+        result = await window.api.storage.getScanResult(volumeId);
+      } catch (error) {
+        if (isCurrent(token)) {
+          setState({
+            status: 'failed',
+            volumeId,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+        return;
+      }
+      if (!isCurrent(token)) return;
+      if (!result.ok) {
+        setState({ status: 'failed', volumeId, message: result.error.message });
+        return;
+      }
+      if (result.data) {
+        setState({ status: 'complete', volumeId, result: result.data, progress: null });
+        return;
+      }
+      if (emptyIsFailure) {
+        setState({ status: 'failed', volumeId, message: EMPTY_RESULT_MESSAGE });
+        return;
+      }
+      setState((prev) =>
+        prev.status === 'scanning' || prev.status === 'complete'
+          ? prev
+          : { status: 'idle', volumeId }
+      );
+    };
 
     const unsubscribe = window.api.storage.onScanProgress((event) => {
       if (disposed || event.volumeId !== volumeId) return;
-      setState((prev) => {
-        switch (event.status) {
-          case 'scanning':
+      switch (event.status) {
+        case 'scanning':
+          requestToken.current += 1;
+          setState((prev) => {
             if (prev.status === 'scanning') {
               return { ...prev, progress: event };
             }
             return { status: 'scanning', volumeId, progress: event };
-          case 'complete':
-            return { status: 'complete', volumeId, result: event.result, progress: null };
-          case 'cancelled':
-            return { status: 'cancelled', volumeId };
-          case 'failed':
-            return { status: 'failed', volumeId, message: event.message };
-        }
-      });
+          });
+          return;
+        case 'complete':
+          if (event.result !== undefined) {
+            requestToken.current += 1;
+            setState({
+              status: 'complete',
+              volumeId,
+              result: event.result,
+              progress: null,
+            });
+            return;
+          }
+          void fetchResult(true);
+          return;
+        case 'cancelled':
+          requestToken.current += 1;
+          setState({ status: 'cancelled', volumeId });
+          return;
+        case 'failed':
+          requestToken.current += 1;
+          setState({ status: 'failed', volumeId, message: event.message });
+          return;
+      }
     });
 
-    void (async () => {
-      const result = await window.api.storage.getScanResult(volumeId);
-      if (disposed) return;
-      if (result.ok) {
-        if (result.data) {
-          setState({ status: 'complete', volumeId, result: result.data, progress: null });
-        } else {
-          setState((prev) =>
-            prev.status === 'scanning' || prev.status === 'complete'
-              ? prev
-              : { status: 'idle', volumeId }
-          );
-        }
-      } else {
-        setState({ status: 'failed', volumeId, message: result.error.message });
-      }
-    })();
+    void fetchResult(false);
 
     return () => {
       disposed = true;
+      requestToken.current += 1;
       unsubscribe();
     };
   }, [volumeId]);
 
   const startScan = useCallback(() => {
+    requestToken.current += 1;
     setState((prev) =>
       prev.status === 'scanning'
         ? prev
@@ -95,6 +138,7 @@ export function useStorageScan(volumeId: string): {
   }, [volumeId]);
 
   const cancelScan = useCallback(() => {
+    requestToken.current += 1;
     setState({ status: 'cancelled', volumeId });
     void window.api.storage.cancelScan();
   }, [volumeId]);

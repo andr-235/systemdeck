@@ -111,6 +111,9 @@ child.on('close', (code) => {
     result.hasApi === true &&
     result.pingOk === true &&
     result.storageOk === true &&
+    result.storageGetOk === true &&
+    result.storageValidationOk === true &&
+    result.storageCancelOk === true &&
     result.systemOk === true &&
     result.cpuOk === true &&
     result.gpuOk === true &&
