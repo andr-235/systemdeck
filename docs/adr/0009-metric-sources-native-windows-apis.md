@@ -1,5 +1,7 @@
 # Источники метрик — нативные Windows WMI/PDH-счётчики, без сторонних библиотек
 
+Статус: **superseded by [ADR 0018](0018-windows-metrics-sources-rust.md)** — источники Windows-метрик в Rust без PowerShell.
+
 EPIC 2 (SD-011…SD-017). Нужны источники для RAM, дисков, сети, GPU, температур, системной информации и списка процессов. Решили: без сторонних npm-библиотек мониторинга (`systeminformation` и т.п.) и без нативных аддонов — только Node API (`os`, `fs.statfs`) и WMI/PDH через `Get-CimInstance` / `Get-Counter` как дочерний PowerShell-процесс. Все источники читаются без прав администратора, кроме температуры (особый случай, ADR 0010).
 
 ## Considered Options

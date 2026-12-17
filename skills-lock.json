@@ -25,24 +25,6 @@
       "skillPath": "skills/create-specification/SKILL.md",
       "computedHash": "0de8583934fbcb7afa0aa4c2569c75d74cad1a711664bb57b6aa5e0fcf6d92ae"
     },
-    "electron-best-practices": {
-      "source": "jwynia/agent-skills",
-      "sourceType": "github",
-      "skillPath": "skills/tech/development/tooling/electron-best-practices/SKILL.md",
-      "computedHash": "744549070132b3bc0602fd7121d42278ba74694b9d0943358093bde3543cbe97"
-    },
-    "electron-builder": {
-      "source": "pedronauck/skills",
-      "sourceType": "github",
-      "skillPath": "skills/curated/electron-builder/SKILL.md",
-      "computedHash": "ecc23906ac23271fd9b20020b4d29bb6d5440abfa9d474787ae79c595ef18caa"
-    },
-    "electron-development": {
-      "source": "mindrally/skills",
-      "sourceType": "github",
-      "skillPath": "electron-development/SKILL.md",
-      "computedHash": "70fd62ad484e35884485ae043d22f3ea7ff3e1365c536569c1994a4c211ba931"
-    },
     "feature-arch": {
       "source": "PyModel/react-frontend-skills",
       "sourceType": "github",
@@ -79,11 +61,23 @@
       "skillPath": "skills/react/SKILL.md",
       "computedHash": "d535abdf95b4b332a1cd252ac7f8f54ec12e63c229c65d76f1fdd92e93d5fc13"
     },
+    "rust": {
+      "source": "mindrally/skills",
+      "sourceType": "github",
+      "skillPath": "rust/SKILL.md",
+      "computedHash": "f26a3a092586319102d3f1b78cfff71c34f16231a874ad1903d647f78a45d3ab"
+    },
     "security-review": {
       "source": "github/awesome-copilot",
       "sourceType": "github",
       "skillPath": "skills/security-review/SKILL.md",
       "computedHash": "002392d88637b89e4cbc409a0531834970937f3b57c0b448a17e04b5ca6d356c"
+    },
+    "tauri-development": {
+      "source": "mindrally/skills",
+      "sourceType": "github",
+      "skillPath": "tauri-development/SKILL.md",
+      "computedHash": "517703486a5db6423c3b2b4451c65321d3fa87e744e753f312d3e6989ce15ff9"
     },
     "triage": {
       "source": "mattpocock/skills",

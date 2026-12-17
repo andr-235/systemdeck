@@ -1,5 +1,7 @@
 # Quality baseline: ESLint flat + Prettier + Vitest workspaces + check
 
+Статус: **amended by [ADR 0020](0020-tauri-rust-layers-boundaries.md)** — добавлены Rust-гейты (`rustfmt`, `clippy`, `cargo test`).
+
 Контекст — bootstrap (ADR 0001–0003) оставил репозиторий без качества: нет линта/формата/тестов, `typecheck:node/web` и `check:boundaries` единственные проверки, `build` не ловит стиль и регрессии. SD-004 требовал консистентные локальные проверки до фичей мониторинга без CI.
 
 Решение — ESLint 9 flat `eslint.config.mjs` (`typescript-eslint:recommended`, `eslint-plugin-react` + `eslint-plugin-react-hooks`, `non-type-aware` для скорости, `globalIgnores` для `out/dist/coverage`), Prettier 3 отдельно от ESLint (`format`/`format:check`, `prettier.config.mjs` `printWidth:100 singleQuote semi trailingComma:es5`), Vitest 3 с одним `vitest.config.ts` на `projects` (`node` для `src/main|shared|preload`, `jsdom` для `src/renderer`, `globals:true`, `v8` coverage, alias `@shared/@renderer` как в `electron.vite.config.ts`), smoke-тесты `src/main/ipc/ping.test.ts` (Main, `withSafeHandler` → `IpcResult` без `stack`) и `src/renderer/src/App.test.tsx` (Renderer, jsdom, мок `window.api.ping`), единый `npm run check` как `lint && format:check && check:boundaries && typecheck && test` (fail-fast, `build` остаётся `typecheck && check:boundaries && electron-vite build`).

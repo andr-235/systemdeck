@@ -1,5 +1,7 @@
 # Живые метрики: единый push-пайплайн (Live Snapshot) вместо per-card pull-циклов
 
+Статус: **amended by [ADR 0021](0021-ipc-contract-rust-shared.md)** — транспорт через Tauri events, команды `live_subscribe`/`live_unsubscribe`.
+
 EPIC 2 (SD-018). Спека требует «центральный планировщик в привилегированном слое, без отдельных polling-циклов на карточку», но зашедший в EPIC 1 виджет CPU делал pull-цикл в Renderer (`setTimeout` → `invoke('cpu:usage')`). Решили: Main-планировщик на одном такте собирает все живые метрики (CPU, RAM, диски, сеть, GPU util, температуры) и пушит их в Renderer единым пакетом **Live Snapshot** через `webContents.send`; Renderer подписывается один раз (`live:subscribe`) и не владеет каденсом. Статика остаётся pull (`cpu:info`, `system:info`), собирается редко и кэшируется.
 
 ## Considered Options

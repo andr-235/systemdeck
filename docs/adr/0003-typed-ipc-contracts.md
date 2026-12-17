@@ -1,5 +1,7 @@
 # Типизированные IPC-контракты через Shared
 
+Статус: **superseded by [ADR 0021](0021-ipc-contract-rust-shared.md)** — IPC-контракт Rust ↔ Shared и синхронизация типов.
+
 Контекст — SD-003 требовал централизовать IPC-границу: дублирование строк каналов, нетипизированный `ipcRenderer`, отсутствие контракта ошибок. Решили хранить каналы как `as const` объект `IPC_CHANNELS` с префиксом `systemdeck:` и карту `IpcContracts` в `src/shared/ipc/*` (алиас `@shared`), типизировать Preload и Main одним дженериком `invoke<K>`, оставить `window.api: AppAPI` (каноника `CONTEXT.md:31`) с плоской поверхностью `ping` на SD-003, регистрировать хэндлеры одной функцией `registerIpcHandlers()` в Main через `ipcMain.handle` + обёртку `withSafeHandler` → `IpcResult<T>` (`{ ok: true; data } | { ok: false; error: { code, message } }`), sample-вызов `ping: void -> { pong: true, contractVersion, timestamp }` доказывает round-trip без расширения Privileged API.
 
 ## Considered Options

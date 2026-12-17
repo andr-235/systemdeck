@@ -1,23 +1,23 @@
 # SystemDeck
 
-Настольное приложение Electron для системного мониторинга. Первый контекст — Shell с Dashboard (карточка CPU); язык расширяется по мере появления панелей/виджетов.
+Настольное приложение для системного мониторинга Windows. Первый контекст — Shell с Dashboard (карточка CPU); язык расширяется по мере появления панелей/виджетов.
 
 ## Language
 
 **SystemDeck**:
-Настольное приложение Electron как продукт.
+Настольное приложение для системного мониторинга Windows как продукт.
 _Avoid_: Deck, Board, Dashboard (для продукта)
 
 **Main**:
-Главный процесс Node, владеет жизненным циклом окна и приложения.
+Rust-ядро (`src-tauri`), владеет ОС, Tauri runtime и жизненным циклом приложения.
 _Avoid_: Backend, Server
 
-**Preload**:
-Изолированный мост между Main и Renderer, единственное место с `contextBridge`.
-_Avoid_: Bridge, IPC layer (как синоним)
+**Application API Adapter**:
+Единственный TS-модуль Renderer (`src/renderer/src/applicationApi.ts`), импортирующий `@tauri-apps/api` и выставляющий `window.api: AppAPI`.
+_Avoid_: Preload, Bridge, IPC layer (как синоним)
 
 **Renderer**:
-Процесс UI на React, выполняется в браузере без доступа к Node API.
+Слой UI на React в WebView, без доступа к ОС и Tauri runtime; получает данные только через `window.api`.
 _Avoid_: Frontend, Client, UI layer (как синоним)
 
 **Shell**:
@@ -29,35 +29,35 @@ _Avoid_: UI chrome, App frame, Window chrome
 _Avoid_: Dashboard (как синоним продукта), Metrics page
 
 **Shared**:
-Кросс-слойные контракты без runtime-зависимостей от Electron/Node — типы и константы, импортируемые Main, Preload и Renderer.
+Кросс-слойные контракты без runtime-зависимостей от Tauri/Electron/Node — типы и константы, импортируемые Renderer и зеркалируемые serde-структурами в Rust-ядре.
 _Avoid_: Common, Shared Types (как отдельный термин), Cross-layer Contracts (как синоним)
 
 **Application API**:
-Явная поверхность, которую Preload прокидывает в Renderer через `contextBridge` как `window.api`.
+Явная поверхность `window.api: AppAPI`, которую Application API Adapter выставляет в Renderer; единственный путь Renderer к системе.
 _Avoid_: Preload API, Bridge API, Electron API (для продукта)
 
 **Privileged API**:
-Любой импорт `electron` / `node:*` / `fs` / `path` и доступ к `BrowserWindow`, `ipcMain` — разрешён только в Main и Preload.
+Доступ к ОС, Tauri runtime (`tauri` crate), Win32/WMI/PDH, ФС, shell и `#[tauri::command]` — разрешён только в Main (Rust-ядре); Renderer — только через `window.api`.
 _Avoid_: Node API, Electron API (как обобщённый термин)
 
 **IPC Channel**:
-Каноническая строковая константа с префиксом `systemdeck:` из `Shared` (`IPC_CHANNELS`), единственный идентификатор вызова между Renderer и Main.
+Каноническое имя Tauri-команды (`snake_case`) или push-события (`systemdeck:push:*`) из `Shared` (`IPC_CHANNELS` / `IPC_PUSH_CHANNELS`), единственный идентификатор вызова между Renderer и Main.
 _Avoid_: Channel name, Event name, IPC string
 
 **IPC Contract**:
-Типизированная карта в `Shared` `channel -> { request, response }` (`IpcContracts`), единственный источник правды для Preload и Main.
+Типизированная карта в `Shared` `command -> { request, response }` (`IpcContracts`), единственный источник правды для Application API Adapter и Rust-ядра; Rust-структуры зеркалят её вручную.
 _Avoid_: Channel type, IPC type, Request/Response type (как обобщённый термин)
 
 **IPC Result**:
-Дискриминированное объединение `{ ok: true; data } | { ok: false; error: IPC Error }` — единственная форма ответа IPC.
+Дискриминированное объединение `{ ok: true; data } | { ok: false; error: IPC Error }` — единственная форма ответа IPC-команды.
 _Avoid_: IPC response, Result wrapper, Either
 
 **IPC Error**:
-Безопасная сериализуемая ошибка `{ code, message }` без `stack`/`cause`; полный текст логируется только в Main.
+Безопасная сериализуемая ошибка `{ code, message }` без `stack`/`cause`; полный текст логируется только в Main (Rust-ядре).
 _Avoid_: Serialized error, IPC exception
 
 **Application Log**:
-Структурированный JSON-lines файл в `userData/logs/systemdeck.log`, принадлежит Main и является единственным источником диагностики.
+Структурированный JSON-lines файл в каталоге логов Tauri (`%LOCALAPPDATA%\<bundle_id>\logs\systemdeck.log`), пишется Rust-ядром и является единственным источником диагностики.
 _Avoid_: File log, Electron log
 
 **Error Boundary**:
@@ -86,15 +86,15 @@ _Avoid_: Process memory, RAM (как синоним поля контракта)
 _Avoid_: System process (как решение клиента), Protected (без уточнения)
 
 **Process Termination**:
-Деструктивная операция Main, выполняемая по invoke-каналу `systemdeck:process:terminate` (`Stop-Process -Force`). Renderer никогда не инициирует её напрямую: сначала явное подтверждение пользователем, затем Main выполняет и логирует в Application Log. Результат — `IpcResult`.
+Деструктивная операция Main (Rust-ядро), выполняемая по команде `process_terminate`. Renderer никогда не инициирует её напрямую: сначала явное подтверждение пользователем, затем Main выполняет и логирует в Application Log. Результат — `IpcResult`.
 _Avoid_: Kill, End process (как контракт)
 
 **System Information**:
-Статический pull-контракт `system:info`: Windows версия/build, hostname, uptime, архитектура, производитель/модель платы, установленная RAM. Собирается один раз и кэшируется на сессию в Main.
+Статический pull-контракт команды `system_info`: Windows версия/build, hostname, uptime, архитектура, производитель/модель платы, установленная RAM. Собирается один раз и кэшируется на сессию в Main.
 _Avoid_: OS info, System info (как синоним контракта)
 
 **Live Subscription**:
-Протокол «подписка»: Renderer вызывает `live:subscribe({ intervalMs })`, Main начинает слать Live Snapshot по такту и останавливается по `live:unsubscribe`; такт паузится при скрытии окна. Единственная точка владения каденсом — Main.
+Протокол «подписка»: Renderer вызывает `live_subscribe({ intervalMs })`, Main начинает слать Live Snapshot по такту и останавливается по `live_unsubscribe`; такт паузится при скрытии окна. Единственная точка владения каденсом — Main.
 _Avoid_: Polling, Watcher, Ticker
 
 ## Monitoring
@@ -105,7 +105,6 @@ _Avoid_: CPU hardware info, CPU spec, CPU static
 
 **CPU Utilization**:
 Текущая загрузка процессора в процентах. Считается как дельта тиков между двумя последовательными CPU Snapshots, поэтому усредняется за время с прошлого такта сэмплирования Main (а не с прошлого запроса Renderer — Live Snapshot).
-_Известное исключение_: IPC-канал и методы Application API названы `cpu:usage`/`getUsage()` (ADR 0006) — «usage» здесь именование шины/API, а не синоним термина; в EPIC 2 pull-метод удаляется (ADR 0008).
 _Avoid_: CPU load
 
 **CPU Snapshot**:
@@ -113,11 +112,11 @@ _Avoid_: CPU load
 _Avoid_: CPU sample, CPU times snapshot
 
 **Logical Core**:
-Вычислительный поток, который видит ОС (гипертрединг). Число логических ядер = `os.cpus().length`; по ним же считаются тики.
+Вычислительный поток, который видит ОС (гипертрединг). Число логических ядер определяется через `GetLogicalProcessorInformationEx`; по ним же считаются тики.
 _Avoid_: Core (без уточнения), hardware thread
 
 **Physical Core**:
-Физический вычислительный блок процессора. На Windows получается через WMI `Win32_Processor.NumberOfCores` однократно и кэшируется; при недоступности — Unavailable.
+Физический вычислительный блок процессора. Получается через `GetLogicalProcessorInformationEx(RelationProcessorCore)` однократно и кэшируется; при недоступности — Unavailable.
 _Avoid_: CPU core, hardware core
 
 **Unavailable**:
@@ -125,11 +124,11 @@ _Avoid_: CPU core, hardware core
 _Avoid_: Not supported, n/a, missing (как синоним)
 
 **Memory**:
-RAM-секция Live Snapshot: `total`, `used`, `available`, `percent` в байтах/процентах, считаемые из `os.totalmem/freemem` в Main. Swap — отдельная null-абельная подсекция из WMI `Win32_OperatingSystem`, при отсутствии pagefile — `null`.
+RAM-секция Live Snapshot: `total`, `used`, `available`, `percent` в байтах/процентах, считаемые из `GlobalMemoryStatusEx` в Rust-ядре; swap — отдельная null-абельная подсекция по `GetPerformanceInfo`, при отсутствии pagefile — `null`.
 _Avoid_: RAM metrics, Memory usage
 
 **Disk Volume**:
-Локальный фиксированный том (DriveType=3): `id` (буква), `name`, `fileSystem`, `total`, `used`, `free`, `percent` в байтах/процентах. Removable/сетевые/оптические не показываются. Источник — WMI `Win32_LogicalDisk`.
+Локальный фиксированный том (DriveType=3): `id` (буква), `name`, `fileSystem`, `total`, `used`, `free`, `percent` в байтах/процентах. Removable/сетевые/оптические не показываются. Источник — Win32 API (`GetLogicalDriveStringsW`, `GetVolumeInformationW`, `GetDiskFreeSpaceExW`).
 _Avoid_: Drive, Partition, Disk (без уточнения)
 
 **Network Interface**:
@@ -155,11 +154,11 @@ _Avoid_: Outdated, Frozen, Offline
 ## Storage
 
 **Scan**:
-Одноразовая read-only операция обхода фиксированного тома (Disk Volume), выполняемая в Main по `storage:scan:start`. Один активный Scan за раз (повторный start — `SCAN_ALREADY_ACTIVE`); отменяется по `storage:scan:cancel`. Ничего не изменяет — только читает атрибуты.
+Одноразовая read-only операция обхода фиксированного тома (Disk Volume), выполняемая в Rust-ядре по команде `storage_scan_start`. Один активный Scan за раз (повторный start — `SCAN_ALREADY_ACTIVE`); отменяется по `storage_scan_cancel`. Ничего не изменяет — только читает атрибуты.
 _Avoid_: Analyze, Disk scan, Rescan (режим операции — это повторный Scan)
 
 **Scan Result**:
-Агрегированный результат завершившегося Scan: дерево Directory Node, Largest Files и сводка по File Type Category. Lean — не содержит per-file дерева; хранится в Main на сессию на том (кэш), доставляется терминальным push-событием прогресса и читается через `storage:scan:get`. Не путать с Snapshot: Live/Process Snapshot — периодические push-пакеты, Scan Result — итог долгой операции.
+Агрегированный результат завершившегося Scan: дерево Directory Node, Largest Files и сводка по File Type Category. Lean — не содержит per-file дерева; хранится в Main на сессию на том (кэш), терминальное push-событие `complete` лёгкое, результат читается через `storage_scan_get`. Не путать с Snapshot: Live/Process Snapshot — периодические push-пакеты, Scan Result — итог долгой операции.
 _Avoid_: Snapshot (для результата скана), Storage snapshot, Scan data
 
 **Directory Node**:
@@ -175,7 +174,7 @@ _Avoid_: File type (как синоним категории), Extension group
 _Avoid_: Top files, Biggest files, Largest file list
 
 **Reparse Point**:
-Junction или symlink в файловой системе. Сканер никогда по нему не обходит: ссылка учитывается без обхода цели, размер цели не считается — политика против циклов и непредсказуемого времени скана.
+Любой объект с `FILE_ATTRIBUTE_REPARSE_POINT` (junction, symlink, cloud placeholder). Сканер никогда по нему не обходит: ссылка учитывается без обхода цели, размер цели не считается — политика против циклов и непредсказуемого времени скана.
 _Avoid_: Symlink, Junction (как отдельные термины политики)
 
 **Inaccessible Directory**:
@@ -185,7 +184,7 @@ _Avoid_: Access denied (как свойство результата), Skipped d
 ## Agent Skills
 
 **Agent**:
-Автономный исполнитель, работающий по `ready-for-agent` через `gh` (issue → PR). Владеет только триажем/имплементацией в границах `Main`/`Preload`/`Renderer`/`Shared`.
+Автономный исполнитель, работающий по `ready-for-agent` через `gh` (issue → PR). Владеет только триажем/имплементацией в границах `Main`/`Renderer`/`Shared` (и Application API Adapter).
 _Avoid_: Bot, Copilot (как синоним роли)
 
 **Skill**:
