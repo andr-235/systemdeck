@@ -1,0 +1,22 @@
+pub mod browser_roots;
+pub mod candidates;
+pub mod clock;
+pub mod contracts;
+pub mod deleter;
+pub mod errors;
+pub mod manager;
+pub mod paths;
+pub mod preview;
+pub mod preview_session;
+pub mod progress;
+pub mod protected_paths;
+pub mod recycle_bin;
+pub mod recycle_shell;
+pub mod report;
+pub mod rules;
+pub mod source_status;
+pub mod system_roots;
+pub mod temp_roots;
+#[cfg(test)]
+mod test_support;
+pub mod walker;

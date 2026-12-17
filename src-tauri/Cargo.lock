@@ -2782,6 +2782,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
  "windows",
  "wmi",
 ]

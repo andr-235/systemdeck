@@ -342,6 +342,38 @@
       } catch (_) {}
     }
   };
+  const checkCleaner = async (api) => {
+    if (
+      !api ||
+      !api.cleaner ||
+      typeof api.cleaner.preview !== 'function' ||
+      typeof api.cleaner.delete !== 'function' ||
+      typeof api.cleaner.cancel !== 'function'
+    ) {
+      return false;
+    }
+    try {
+      const emptyPreview = await api.cleaner.preview({ categories: [] });
+      const invalidPreview = await api.cleaner.preview({ categories: ['unknown-category'] });
+      const invalidDelete = await api.cleaner.delete({});
+      const unknownSession = await api.cleaner.delete({
+        sessionId: 'smoke-missing-session',
+        candidateIds: ['smoke-candidate'],
+      });
+      const cancel = await api.cleaner.cancel({ operationId: 'smoke-missing-operation' });
+      return (
+        isFailureCode(emptyPreview, 'VALIDATION_FAILED') &&
+        isFailureCode(invalidPreview, 'VALIDATION_FAILED') &&
+        isFailureCode(invalidDelete, 'VALIDATION_FAILED') &&
+        isFailureCode(unknownSession, 'CLEAN_SESSION_NOT_FOUND') &&
+        !!cancel &&
+        cancel.ok === true &&
+        cancel.data === null
+      );
+    } catch (_) {
+      return false;
+    }
+  };
   const checkProcessTerminate = async (api) => {
     if (!api || typeof api.terminateProcess !== 'function') {
       return false;
@@ -379,6 +411,7 @@
           liveOk: false,
           processOk: false,
           terminateOk: false,
+          cleanerOk: false,
         });
       }
       return;
@@ -419,6 +452,7 @@
     const liveOk = await checkLive(api);
     const processOk = await checkProcessSnapshot(api);
     const terminateOk = await checkProcessTerminate(api);
+    const cleanerOk = await checkCleaner(api);
     finish({
       hasApi: true,
       pingOk: pingOk,
@@ -432,6 +466,7 @@
       liveOk: liveOk,
       processOk: processOk,
       terminateOk: terminateOk,
+      cleanerOk: cleanerOk,
     });
   }, 50);
 })();

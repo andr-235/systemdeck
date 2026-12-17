@@ -2,8 +2,6 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -102,24 +100,7 @@ impl ScanFs for SystemScanFs {
     }
 }
 
-pub trait ScanClock: Send + Sync {
-    fn epoch_ms(&self) -> u64;
-    fn monotonic_ms(&self) -> u64;
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemScanClock;
-
-impl ScanClock for SystemScanClock {
-    fn epoch_ms(&self) -> u64 {
-        crate::util::time::now_epoch_ms()
-    }
-
-    fn monotonic_ms(&self) -> u64 {
-        static START: OnceLock<Instant> = OnceLock::new();
-        START.get_or_init(Instant::now).elapsed().as_millis() as u64
-    }
-}
+pub use crate::util::time::{Clock as ScanClock, SystemClock as SystemScanClock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

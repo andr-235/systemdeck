@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
@@ -11,6 +10,7 @@ use crate::storage::scan::{
     DEFAULT_MAX_LARGEST_FILES, ScanClock, ScanError, ScanFs, ScanProgress, ScanResult, run_scan,
 };
 use crate::util::logger::Logger;
+use crate::util::panic::payload_message;
 
 pub const SAFE_SCAN_FAILED_MESSAGE: &str = "Не удалось выполнить сканирование";
 
@@ -257,18 +257,8 @@ impl ScanJob {
             Ok(Ok(result)) => ScanOutcome::Complete(result),
             Ok(Err(ScanError::Cancelled)) => ScanOutcome::Cancelled,
             Ok(Err(error)) => ScanOutcome::Failed(error.to_string()),
-            Err(payload) => ScanOutcome::Failed(panic_payload_message(payload)),
+            Err(payload) => ScanOutcome::Failed(payload_message(payload, "scan task panicked")),
         }
-    }
-}
-
-fn panic_payload_message(payload: Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_owned()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "scan task panicked".to_owned()
     }
 }
 

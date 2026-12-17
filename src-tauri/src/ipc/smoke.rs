@@ -117,6 +117,11 @@ mod tests {
         assert!(script.contains("VALIDATION_FAILED"));
         assert!(script.contains("processOk"));
         assert!(script.contains("terminateOk"));
+        assert!(script.contains("cleaner.preview"));
+        assert!(script.contains("cleaner.delete"));
+        assert!(script.contains("cleaner.cancel"));
+        assert!(script.contains("CLEAN_SESSION_NOT_FOUND"));
+        assert!(script.contains("cleanerOk"));
     }
 
     #[test]

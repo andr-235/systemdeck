@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::ipc::result::{IpcError, IpcResult, codes, err, ok};
 use crate::ipc::state::AppState;
+use crate::util::panic::payload_message;
 
 #[derive(Debug)]
 pub enum HandlerError {
@@ -34,16 +35,6 @@ impl HandlerError {
 }
 
 type HandlerOutcome<T> = Result<Result<T, HandlerError>, Box<dyn Any + Send>>;
-
-fn panic_message(payload: Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_owned()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "non-string panic payload".to_owned()
-    }
-}
 
 fn finish_handler<T>(command: &str, state: &AppState, outcome: HandlerOutcome<T>) -> IpcResult<T> {
     match outcome {
@@ -71,7 +62,7 @@ fn finish_handler<T>(command: &str, state: &AppState, outcome: HandlerOutcome<T>
             err(codes::INTERNAL, "Internal error")
         }
         Err(payload) => {
-            let detail = panic_message(payload);
+            let detail = payload_message(payload, "non-string panic payload");
             let stack = Backtrace::force_capture().to_string();
             state.logger().error(
                 "ipc",
