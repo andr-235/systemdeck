@@ -37,6 +37,7 @@ mod tests {
     use crate::ipc::result::codes;
     use crate::monitoring::cpu_info::{CpuInfoMonitor, CpuInfoSource};
     use crate::monitoring::system_info::{SystemInfoMonitor, WindowsSystemInfoSource};
+    use crate::monitoring::wmi_worker::WmiWorker;
     use crate::util::test_support;
     use std::fs;
     use std::sync::Arc;
@@ -54,7 +55,7 @@ mod tests {
     fn test_state(result: Result<CpuInfoResponse, String>) -> (AppState, std::path::PathBuf) {
         let (logger, path) = test_support::temp_logger("cpu-info-ipc-test");
         let system = Arc::new(SystemInfoMonitor::new(Arc::new(
-            WindowsSystemInfoSource::new(Arc::clone(&logger)),
+            WindowsSystemInfoSource::new(Arc::new(WmiWorker::new()), Arc::clone(&logger)),
         )));
         let cpu = Arc::new(CpuInfoMonitor::new(Arc::new(FakeCpuSource { result })));
         (AppState::with_monitors(logger, system, cpu), path)

@@ -42,8 +42,45 @@
     typeof info.clockMhz === 'number' &&
     typeof info.logicalCores === 'number' &&
     nullableNumber(info.physicalCores);
+  const hasGpuAdapterShape = (adapter) =>
+    !!adapter &&
+    typeof adapter === 'object' &&
+    typeof adapter.name === 'string' &&
+    nullableString(adapter.vendor) &&
+    nullableNumber(adapter.dedicatedMemoryBytes) &&
+    nullableNumber(adapter.sharedMemoryBytes) &&
+    nullableString(adapter.driverVersion);
+  const hasGpuInfoShape = (info) =>
+    !!info &&
+    typeof info === 'object' &&
+    Array.isArray(info.adapters) &&
+    info.adapters.every(hasGpuAdapterShape);
   const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
   const isNullableNumber = (value) => value === null || isFiniteNumber(value);
+  const hasDiskShape = (disk) =>
+    !!disk &&
+    typeof disk === 'object' &&
+    typeof disk.id === 'string' &&
+    nullableString(disk.name) &&
+    nullableString(disk.fileSystem) &&
+    isFiniteNumber(disk.total) &&
+    isNullableNumber(disk.used) &&
+    isNullableNumber(disk.free) &&
+    isNullableNumber(disk.percent);
+  const hasNetworkShape = (nic) =>
+    !!nic &&
+    typeof nic === 'object' &&
+    typeof nic.id === 'string' &&
+    typeof nic.name === 'string' &&
+    isFiniteNumber(nic.rxBytesPerSec) &&
+    isFiniteNumber(nic.txBytesPerSec);
+  const hasGpuUtilShape = (entry) =>
+    !!entry && typeof entry === 'object' && isNullableNumber(entry.utilization);
+  const hasTemperatureShape = (entry) =>
+    !!entry &&
+    typeof entry === 'object' &&
+    typeof entry.sensor === 'string' &&
+    isFiniteNumber(entry.valueC);
   const isValidLiveSnapshot = (snapshot) => {
     if (!snapshot || typeof snapshot !== 'object') return false;
     if (!isFiniteNumber(snapshot.timestamp)) return false;
@@ -72,9 +109,13 @@
     }
     return (
       Array.isArray(snapshot.disks) &&
+      snapshot.disks.every(hasDiskShape) &&
       Array.isArray(snapshot.network) &&
+      snapshot.network.every(hasNetworkShape) &&
       Array.isArray(snapshot.gpu) &&
-      Array.isArray(snapshot.temperatures)
+      snapshot.gpu.every(hasGpuUtilShape) &&
+      Array.isArray(snapshot.temperatures) &&
+      snapshot.temperatures.every(hasTemperatureShape)
     );
   };
   const checkLive = async (api) => {
@@ -139,6 +180,7 @@
           storageOk: false,
           systemOk: false,
           cpuOk: false,
+          gpuOk: false,
           liveOk: false,
         });
       }
@@ -167,6 +209,13 @@
         cpuOk = !!(cpu && cpu.ok === true && hasCpuInfoShape(cpu.data));
       }
     } catch (_) {}
+    let gpuOk = false;
+    try {
+      if (api.gpu && typeof api.gpu.getInfo === 'function') {
+        const gpuInfo = await api.gpu.getInfo();
+        gpuOk = !!(gpuInfo && gpuInfo.ok === true && hasGpuInfoShape(gpuInfo.data));
+      }
+    } catch (_) {}
     const liveOk = await checkLive(api);
     finish({
       hasApi: true,
@@ -174,6 +223,7 @@
       storageOk: storageOk,
       systemOk: systemOk,
       cpuOk: cpuOk,
+      gpuOk: gpuOk,
       liveOk: liveOk,
     });
   }, 50);

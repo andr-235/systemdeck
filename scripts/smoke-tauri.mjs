@@ -113,6 +113,7 @@ child.on('close', (code) => {
     result.storageOk === true &&
     result.systemOk === true &&
     result.cpuOk === true &&
+    result.gpuOk === true &&
     result.liveOk === true;
   cleanup();
   if (!ok) fail(`required checks failed (exit=${code})`);
